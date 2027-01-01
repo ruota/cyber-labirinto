@@ -8,7 +8,7 @@
   <a href="package.json"><img src="https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg" alt="Node >= 18"></a>
   <a href="python/pyproject.toml"><img src="https://img.shields.io/badge/python-%3E%3D3.9-blue.svg" alt="Python >= 3.9"></a>
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-success.svg" alt="zero dependencies">
-  <img src="https://img.shields.io/badge/tests-81%20passing-brightgreen.svg" alt="tests">
+  <img src="https://img.shields.io/badge/tests-105%20passing-brightgreen.svg" alt="tests">
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-purple.svg" alt="PRs welcome"></a>
 </p>
 
@@ -389,16 +389,55 @@ usage flat while the bot wastes its own budget.
 
 Ideas and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Development
+## Testing — what is actually verified
+
+Every claim below is executed in CI on each push (see `.github/workflows/ci.yml`).
+Jobs marked *local* were also run in the development sandbox for this release.
+
+| Area | How it is tested | Where |
+|---|---|---|
+| JS core (detector, decayed scoring, policy, store, labyrinth, randomness, honeytokens, rules sync) | 79 Node tests (`node --test`) | Node 18 / 20 / 22 / 24 (CI) |
+| Node adapter: raw `http`, Connect/Express middleware, honeypot injector (`writeHead`, gzip, oversized, chunked), 429, blackhole, tarpit block mode, 40 concurrent bounded streams, metrics | real localhost HTTP servers | Node matrix |
+| **Express 5** and **Fastify 5** | real frameworks, real requests over localhost | Node matrix |
+| Fetch adapter | Node `Request`/`Response`/`ReadableStream` tests, then **real Bun 1.x and Deno 2.x servers** (`test-fixtures/*-server.ts`, HTTP requests against the running runtime) | Bun + Deno job |
+| Reverse proxy: HTTP passthrough, bodies, XFF, injection, trap, streams, health, token-protected metrics, **WebSocket upgrade** (pass + blocked), clean shutdown | real upstream + raw sockets | Node matrix |
+| CLI: `version`, `help`, argument errors, `proxy` and `demo` spawned as child processes (login flow, trap escalation, stats) | process spawn + HTTP | Node matrix |
+| Reporter: JSONL ordering, webhook batching, HMAC-SHA256 signature, retry after 500, queue drop, unreachable endpoint | local HTTP server | Node matrix |
+| Dockerfile contract: the COPY set is enough to run the proxy from an image-like directory | temp dir + spawned CLI | Node matrix + local |
+| Docker image | real `docker build` + container run + health/human/bot checks | CI `docker` job |
+| Python core + ASGI/WSGI middleware (honeypot injection on both, streams, blackhole, tarpit block mode) | 26 pytest tests | Python 3.9 / 3.12 (CI) |
+| Python with **real FastAPI, Starlette, Flask, Django** (ASGI + WSGI) | real apps called through their ASGI/WSGI entry points | Python matrix |
+| OpenResty Lua script | functional tests on an embedded Lua runtime with a mocked `ngx` API (scoring, tarpit, honeytoken, AI crawlers, shared-dict block + expiry) + `luajit -bl` syntax check | Python matrix (lupa) + CI `integrations` job |
+| Nginx example config | `nginx -t` with a temporary wrapper config | CI `integrations` job |
+| TypeScript examples (`deno`, `bun`, `nextjs`, fixtures) | `bun build --no-bundle` syntax check; Bun/Deno fixtures are executed | CI `runtimes` |
+| Rules & fake data parity JS ↔ Python | equality assertions in both suites | both |
+| Lint | JS/TS syntax, JSON, shell (`bash -n`), Python AST, rules sync | every Node job |
+
+Coverage of `src/` (Node 24, `--experimental-test-coverage`, generated rule
+files excluded): **95.7% lines, 83.4% branches, 89.2% functions**; CI fails
+below 90 / 75 / 85.
+
+**Not covered end-to-end (stated honestly):**
+- Cloudflare Workers runtime: the Worker example is a thin glue layer over the
+  Fetch adapter, which is tested on Node, Bun and Deno, but the example is not
+  executed inside `workerd`.
+- Next.js runtime: `examples/nextjs/middleware.ts` is syntax-checked only.
+- Live OpenResty/Nginx serving real traffic: config is validated with `nginx -t`,
+  Lua logic is functionally tested against a mocked `ngx`; no OpenResty E2E.
+- Soak/load testing at internet scale: only the 40-concurrent-stream bound test
+  and the micro-benchmarks exist.
 
 ```bash
-npm test          # 66 tests: detector, labyrinth, tarpit, adapters, proxy, Express/Fastify
-npm run lint      # zero-dependency syntax + JSON + rules sync check
-npm run bench     # micro-benchmarks
-npm run demo      # fake SaaS demo on :8099
-PYTHONPATH=python pytest python/tests -q   # 15 Python tests
-node scripts/build-rules.mjs               # regenerate JS/Python copies of rules
+npm test                  # 79 tests (Node 18+)
+npm run test:coverage     # coverage report for src/
+npm run lint              # syntax JS/TS/JSON/SH/PY + rules sync
+npm run check:integrations # nginx -t, luajit, TypeScript examples
+npm run bench             # micro-benchmarks
+npm run demo              # fake SaaS demo on :8099
+npm run test:python       # 26 tests (pip install pytest fastapi starlette flask django lupa)
+node scripts/build-rules.mjs  # regenerate JS/Python copies of rules
 ```
+
 
 ## License
 

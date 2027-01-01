@@ -29,6 +29,7 @@ export interface WebhookOptions {
   batchSize?: number;
   flushMs?: number;
   maxQueue?: number;
+  retryBaseMs?: number;
 }
 
 export interface RequestInfo {

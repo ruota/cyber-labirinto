@@ -8,6 +8,8 @@ import { execFileSync } from 'node:child_process';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const skipDirs = new Set(['node_modules', '.git', 'coverage', '__pycache__', '.pytest_cache', 'venv', '.venv']);
+const nodeMajor = Number(process.versions.node.split('.')[0]);
+const checkTs = nodeMajor >= 23;
 let checked = 0;
 let failed = 0;
 
@@ -18,7 +20,7 @@ function walk(dir) {
     const st = statSync(full);
     if (st.isDirectory()) { walk(full); continue; }
     const rel = relative(root, full);
-    if (extname(name) === '.js' || extname(name) === '.mjs' || (name === 'cyber-labirinto' && dir === join(root, 'src'))) {
+    if (extname(name) === '.js' || extname(name) === '.mjs' || (extname(name) === '.ts' && checkTs) || (name === 'cyber-labirinto' && dir === join(root, 'src'))) {
       try {
         execFileSync(process.execPath, ['--check', full], { stdio: 'pipe' });
         checked++;
@@ -33,6 +35,26 @@ function walk(dir) {
       } catch (err) {
         failed++;
         console.error(`invalid json: ${rel}: ${err.message}`);
+      }
+    } else if (extname(name) === '.sh') {
+      try {
+        execFileSync('bash', ['-n', full], { stdio: 'pipe' });
+        checked++;
+      } catch (err) {
+        if (err.code !== 'ENOENT') {
+          failed++;
+          console.error(`shell syntax error: ${rel}\n${err.stderr || err.message}`);
+        }
+      }
+    } else if (extname(name) === '.py') {
+      try {
+        execFileSync('python3', ['-c', 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())', full], { stdio: 'pipe' });
+        checked++;
+      } catch (err) {
+        if (err.code !== 'ENOENT') {
+          failed++;
+          console.error(`python syntax error: ${rel}\n${err.stderr || err.message}`);
+        }
       }
     }
   }

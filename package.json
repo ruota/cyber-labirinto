@@ -37,7 +37,10 @@
     "bench": "node bench/bench.mjs",
     "demo": "node src/cli.js demo",
     "build:rules": "node scripts/build-rules.mjs",
-    "prepublishOnly": "npm test && npm run lint"
+    "prepublishOnly": "npm test && npm run lint",
+    "check:integrations": "bash scripts/check-integrations.sh",
+    "test:python": "PYTHONPATH=python python3 -m pytest python/tests -q",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-exclude='**/*.generated.js'"
   },
   "engines": {
     "node": ">=18.0.0"

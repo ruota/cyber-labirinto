@@ -182,6 +182,42 @@ test('blockMode blackhole answers blocked bots with the endless fake check page'
   await srv.close();
 });
 
+test('blockMode tarpit serves fake pages for blocked bots and never reveals 429', async () => {
+  const lab = makeLab({ secret: 'node-test', blockMode: 'tarpit', ...FAST });
+  const srv = await listen(makeApp(lab));
+  let last;
+  for (let i = 0; i < 8; i++) last = await request(srv.port, '/admin/users', { headers: CURL });
+  assert.equal(last.status, 200, 'block is silent: still 200');
+  assert.match(last.body.toString(), /Customers/);
+  assert.match(last.body.toString(), /\/__cl\/t\//);
+  assert.ok(lab.metrics().block >= 1);
+  await lab.close();
+  await srv.close();
+});
+
+test('many concurrent tarpit streams stay bounded by the global budget', async () => {
+  const lab = makeLab({
+    secret: 'node-test',
+    thresholds: { block: 1e9 },
+    tarpit: { pageDelay: { min: 0, max: 0 }, bytesPerSecond: 400000, chunkSize: 128, tickMs: 10, maxConcurrent: 100, maxDurationMs: 5000, maxBytesPerStream: 400 },
+  });
+  const srv = await listen(makeApp(lab));
+  await request(srv.port, '/warmup', { headers: CURL }); // monitor (passes to real app)
+  const results = await Promise.all(Array.from({ length: 40 }, () => request(srv.port, '/export/users.csv', { headers: CURL })));
+  for (const r of results) {
+    assert.equal(r.status, 200);
+    assert.match(r.headers['content-type'], /text\/csv/);
+    assert.ok(r.body.length > 50 && r.body.length <= 400, `unexpected length ${r.body.length}`);
+    assert.match(r.body.toString(), /^id,email,name/);
+    assert.match(r.body.toString(), /clh_/);
+  }
+  assert.equal(lab.pool.size, 0, 'all streams must be cleaned up');
+  assert.ok(lab.pool.totalFinished >= 40);
+  assert.equal(lab.pool.rejected, 0);
+  await lab.close();
+  await srv.close();
+});
+
 test('middleware() is Connect/Express compatible and calls next() for humans', async () => {
   const lab = makeLab({ secret: 'node-test', ...FAST });
   const mw = lab.middleware();

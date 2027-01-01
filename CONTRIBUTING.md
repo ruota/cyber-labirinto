@@ -11,12 +11,20 @@ adapter, git. No runtime dependencies.
 git clone https://github.com/cyber-labirinto/cyber-labirinto.git
 cd cyber-labirinto
 npm install                 # devDependencies only (express, fastify for tests)
-npm test                    # Node test runner (node:test)
-npm run lint                # syntax, JSON validity, rules sync
+npm test                    # 79 tests (node:test; Express/Fastify skipped if not installed)
+npm run lint                # JS/TS/JSON/SH/PY syntax + rules sync
+npm run test:coverage       # coverage of src/ (CI gate: 90/75/85)
+npm run check:integrations  # nginx -t, luajit, TypeScript examples (if installed)
 npm run bench               # micro-benchmarks
 npm run demo                # demo SaaS on :8099
-PYTHONPATH=python pytest python/tests -q
+
+pip install pytest fastapi starlette flask django lupa
+PYTHONPATH=python pytest python/tests -q   # 26 tests incl. real frameworks + Lua script
 ```
+
+CI runs all of the above across Node 18/20/22/24, Python 3.9/3.12, Bun, Deno,
+Nginx/Lua and a real Docker build + container smoke. See the "Testing" section
+of the README for the exact matrix and for what is *not* covered end-to-end.
 
 ## Project layout
 
@@ -69,7 +77,7 @@ PYTHONPATH=python pytest python/tests -q
 Before opening a PR:
 
 ```bash
-npm test && npm run lint
+npm test && npm run lint && npm run test:coverage
 PYTHONPATH=python pytest python/tests -q
 ```
 

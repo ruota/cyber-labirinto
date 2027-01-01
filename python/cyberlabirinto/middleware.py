@@ -198,6 +198,76 @@ class LabirintoWSGIMiddleware:
         self.app = app
         self.lab = Labirinto(**config)
 
+    def _injecting_call(self, environ, start_response):
+        """Buffer small HTML responses, inject the honeypot, fix Content-Length.
+        Anything non-HTML, compressed, HEAD or larger than 128 KiB streams
+        through untouched (same behaviour as the JS injector)."""
+        state = {"status": None, "headers": None, "written": []}
+        max_bytes = 131072
+
+        def capture(status, headers, exc_info=None):
+            state["status"] = status
+            state["headers"] = list(headers)
+
+            def write(data):
+                if isinstance(data, str):
+                    data = data.encode("utf-8")
+                state["written"].append(data)
+
+            return write
+
+        app_iter = iter(self.app(environ, capture))
+        buffered = list(state["written"])
+        state["written"] = []
+        size = sum(len(c) for c in buffered)
+        overflow = None
+        for chunk in app_iter:
+            if isinstance(chunk, str):
+                chunk = chunk.encode("utf-8")
+            if size + len(chunk) > max_bytes:
+                overflow = chunk
+                break
+            buffered.append(chunk)
+            size += len(chunk)
+
+        status = state["status"]
+        headers = state["headers"]
+        if status is None or headers is None:
+            # App never called start_response: behave like the inner app would.
+            return buffered + ([overflow] if overflow is not None else []) + list(app_iter)
+
+        hdrs = {k.lower(): v for k, v in headers}
+        ct = hdrs.get("content-type", "")
+        injectable = ("text/html" in ct.lower()) and ("content-encoding" not in hdrs) \
+            and not status.startswith(("204", "304"))
+
+        if injectable and overflow is None:
+            body = inject_honeypot(b"".join(buffered), honeypot_snippet())
+            new_headers = [(k, v) for k, v in headers if k.lower() not in ("content-length", "etag")]
+            new_headers.append(("Content-Length", str(len(body))))
+            start_response(status, new_headers)
+            close = getattr(app_iter, "close", None)
+            if close:
+                close()
+            return [body]
+
+        start_response(status, headers)
+
+        def passthrough():
+            try:
+                for b in buffered:
+                    yield b
+                if overflow is not None:
+                    yield overflow
+                for rest in app_iter:
+                    yield rest if isinstance(rest, bytes) else rest.encode("utf-8")
+            finally:
+                close = getattr(app_iter, "close", None)
+                if close:
+                    close()
+
+        return passthrough()
+
     def __call__(self, environ, start_response):
         headers = {}
         for key, value in environ.items():
@@ -212,6 +282,8 @@ class LabirintoWSGIMiddleware:
                              method=environ.get("REQUEST_METHOD", "GET"),
                              query=environ.get("QUERY_STRING", ""), headers=headers)
         if d["action"] in ("pass", "monitor"):
+            if d.get("inject") and self.lab.inject_honeypots and environ.get("REQUEST_METHOD", "GET").upper() != "HEAD":
+                return self._injecting_call(environ, start_response)
             return self.app(environ, start_response)
 
         if d["action"] == "block" and (d.get("mode") == "deny" or not d.get("page")):

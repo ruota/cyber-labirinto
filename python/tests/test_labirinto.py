@@ -203,7 +203,12 @@ async def run_asgi(mw, scope, receive=None):
         sent.append(msg)
 
     if receive is None:
+        delivered = [False]
+
         async def receive():
+            if not delivered[0]:
+                delivered[0] = True
+                return {"type": "http.request", "body": b"", "more_body": False}
             await asyncio.sleep(5)
             return {"type": "http.disconnect"}
 

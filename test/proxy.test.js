@@ -1,6 +1,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { createProxyServer } from '../src/adapters/proxy.js';
 
 const HUMAN_HEADERS = {
@@ -107,6 +108,75 @@ test('reverse proxy traps bots into the maze and blocks them', async () => {
   assert.ok(blocked, `expected 429, got ${statuses}`);
   assert.ok(Number(blocked.headers['retry-after']) >= 1);
   await close();
+});
+
+function wsUpgrade(port, path, headers, waitMs = 1200) {
+  return new Promise((resolve) => {
+    const sock = net.connect(port, '127.0.0.1');
+    let data = '';
+    let closed = false;
+    const t = setTimeout(() => { try { sock.destroy(); } catch { /* ignore */ } resolve({ data, closed, timedOut: true }); }, waitMs);
+    sock.on('connect', () => {
+      let raw = `GET ${path} HTTP/1.1\r\nHost: app.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n`;
+      for (const [k, v] of Object.entries(headers)) raw += `${k}: ${v}\r\n`;
+      sock.write(raw + '\r\n');
+    });
+    sock.on('data', (d) => {
+      data += d.toString('latin1');
+      if (data.includes('echo:ping')) { clearTimeout(t); sock.destroy(); resolve({ data, closed, timedOut: false }); }
+    });
+    sock.on('close', () => { closed = true; clearTimeout(t); resolve({ data, closed, timedOut: false }); });
+    sock.on('error', () => { closed = true; clearTimeout(t); resolve({ data, closed, timedOut: false }); });
+    sock.on('end', () => { closed = true; });
+  });
+}
+
+test('reverse proxy forwards WebSocket upgrades for humans and drops blocked bots', async () => {
+  const upstream = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('http'); });
+  const upgraded = new Set();
+  upstream.on('upgrade', (req, socket) => {
+    upgraded.add(socket);
+    socket.on('close', () => upgraded.delete(socket));
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+    socket.on('data', (d) => socket.write(Buffer.concat([Buffer.from('echo:'), d])));
+    socket.on('error', () => {});
+    socket.on('end', () => socket.destroy());
+  });
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  cleanup.push(() => new Promise((r) => { for (const s of upgraded) s.destroy(); upstream.close(() => r()); upstream.closeAllConnections?.(); }));
+  const proxy = makeProxy({ upstream: `http://127.0.0.1:${upstream.address().port}`, port: 0, secret: 'proxy-test', ...FAKE });
+  const addr = await proxy.listen();
+
+  // human upgrade passes through and the socket pipes bidirectionally
+  const sock = net.connect(addr.port, '127.0.0.1');
+  const received = await new Promise((resolve) => {
+    let data = '';
+    let sentPing = false;
+    const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 2000);
+    sock.on('connect', () => {
+      let raw = 'GET /ws HTTP/1.1\r\nHost: app.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n';
+      for (const [k, v] of Object.entries(HUMAN_HEADERS)) raw += `${k}: ${v}\r\n`;
+      sock.write(raw + '\r\n');
+    });
+    sock.on('data', (d) => {
+      data += d.toString('latin1');
+      if (!sentPing && data.includes('101 Switching Protocols')) { sentPing = true; sock.write('ping'); }
+      if (data.includes('echo:ping')) { clearTimeout(timer); sock.destroy(); resolve(data); }
+    });
+    sock.on('error', () => { clearTimeout(timer); resolve(data); });
+  });
+  assert.match(received, /101 Switching Protocols/);
+  assert.match(received, /echo:ping/);
+
+  // block the 127.0.0.1 + curl identity over plain HTTP, then try to upgrade with it
+  for (let i = 0; i < 8; i++) await request(addr.port, '/admin/users', { headers: CURL });
+  const blocked = await wsUpgrade(addr.port, '/ws', CURL);
+  assert.ok(!blocked.data.includes('101'), `blocked upgrade must not reach upstream, got: ${blocked.data.slice(0, 80)}`);
+  assert.equal(blocked.closed || blocked.timedOut, true);
+
+  // the human identity is still allowed to upgrade
+  const human2 = await wsUpgrade(addr.port, '/ws', { ...HUMAN_HEADERS });
+  assert.match(human2.data, /101 Switching Protocols/, 'human upgrades keep working after a bot was blocked');
 });
 
 test('reverse proxy exposes built-in health and protected metrics endpoints', async () => {

@@ -296,6 +296,18 @@ test('blockMode blackhole serves an endless fake check page instead of 429', () 
   assert.match(d.page.body, /__cl\/poll/);
 });
 
+test('blockMode tarpit keeps serving maze pages for blocked bots instead of 429', () => {
+  const { engine, bot } = make({ blockMode: 'tarpit' });
+  let d;
+  for (let i = 0; i < 8; i++) d = engine.inspect(bot({ path: '/admin/users' }));
+  assert.equal(d.action, 'block');
+  assert.equal(d.mode, 'tarpit');
+  assert.ok(d.page, 'expected a fake page');
+  assert.equal(d.page.kind, 'users');
+  assert.match(d.page.body, /Customers/);
+  assert.ok(d.retryAfterSec >= 1);
+});
+
 test('BoundedStore caps entries, expires records, refreshes LRU on get', () => {
   let t = 1000;
   const store = new BoundedStore({ maxEntries: 3, ttlMs: 100, sweepIntervalMs: 0, now: () => t });

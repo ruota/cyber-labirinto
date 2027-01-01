@@ -93,7 +93,8 @@ path diversity. Scores decay with the preset half-life; thresholds escalate
 ## Tests
 
 ```bash
-PYTHONPATH=python pytest python/tests -q
+pip install pytest fastapi starlette flask django lupa
+PYTHONPATH=python pytest python/tests -q   # 26 tests: core, ASGI/WSGI, real frameworks, Lua script
 ```
 
 ## More

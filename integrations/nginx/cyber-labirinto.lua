@@ -40,6 +40,11 @@ local ua_rules = {
   { "Selenium", 28 }, { "Playwright", 28 }, { "Puppeteer", 28 }, { "libwww-perl", 20 },
   { "PostmanRuntime", 20 }, { "WinHttp", 20 }, { "PowerShell", 20 }, { "masscan", 45 },
   { "sqlmap", 45 }, { "nikto", 45 }, { "nuclei", 45 }, { "gobuster", 45 }, { "ffuf", 45 },
+  -- AI crawlers (same signal as rules/detection.json ua.ai_crawler)
+  { "gptbot", 25 }, { "chatgpt-user", 25 }, { "oai-searchbot", 25 }, { "claudebot", 25 },
+  { "claude-web", 25 }, { "anthropic-ai", 25 }, { "ccbot", 25 }, { "bytespider", 25 },
+  { "perplexitybot", 25 }, { "amazonbot", 25 }, { "meta-externalagent", 25 },
+  { "applebot-extended", 25 }, { "cohere-ai", 25 }, { "diffbot", 25 }, { "imagesiftbot", 25 },
 }
 
 local path_rules = {
@@ -108,7 +113,7 @@ local function score_request()
   else
     local ua_max = 0
     for _, rule in ipairs(ua_rules) do
-      if string.find(ua, rule[1], 1, true) and rule[2] > ua_max then ua_max = rule[2] end
+      if string.find(lower_ua, string.lower(rule[1]), 1, true) and rule[2] > ua_max then ua_max = rule[2] end
     end
     if ua_max > 0 then score = score + ua_max table.insert(reasons, "ua") end
     if string.find(ua, "Mozilla/%d") then
@@ -130,9 +135,9 @@ local maze_html = [[<!doctype html><html><head><meta charset="utf-8"><title>Chec
 </head><body><div class="card"><h1>Checking your browser</h1>
 <p class="muted">Verifying your connection before granting access.</p>
 <p>Verifying browser&hellip; <span id="pc">7%</span></p>
-<p class="muted">Ray ID: %s</p>
+<p class="muted">Ray ID: __RAY__</p>
 <noscript><meta http-equiv="refresh" content="2"></noscript>
-<script>var p=document.getElementById('pc'),n=7;setInterval(function(){n=(n+3)%%97;p.textContent=n+'%%'},1800)</script>
+<script>var p=document.getElementById('pc'),n=7;setInterval(function(){n=(n+3)%97;p.textContent=n+'%'},1800)</script>
 </div></body></html>]]
 
 local function tarpit(score)
@@ -142,12 +147,17 @@ local function tarpit(score)
     local key = "hits:" .. ip
     local hits = dict:incr(key, 1, 0, 3600)
     local blocked_until = dict:get("block:" .. ip)
-    if blocked_until and blocked_until > ngx.now() then
-      ngx.header["Retry-After"] = tostring(math.ceil(blocked_until - ngx.now()))
-      ngx.status = 429
-      ngx.header["Content-Type"] = "text/plain"
-      ngx.say("Too Many Requests")
-      return ngx.exit(429)
+    if blocked_until then
+      if blocked_until > ngx.now() then
+        ngx.header["Retry-After"] = tostring(math.ceil(blocked_until - ngx.now()))
+        ngx.status = 429
+        ngx.header["Content-Type"] = "text/plain"
+        ngx.say("Too Many Requests")
+        return ngx.exit(429)
+      end
+      -- The previous block window expired: give the client a fresh strike count.
+      dict:set(key, 0, 3600)
+      hits = 1
     end
     if hits and hits >= config.block_after then
       dict:set("block:" .. ip, ngx.now() + config.block_seconds, config.block_seconds)
@@ -160,7 +170,7 @@ local function tarpit(score)
   end
 
   local ray = string.format("%x%x", math.random(0, 0xffffffff), math.random(0, 0xffffffff))
-  local page = string.format(maze_html, ray)
+  local page = string.gsub(maze_html, "__RAY__", function() return ray end)
   ngx.status = 200
   ngx.header["Content-Type"] = "text/html; charset=utf-8"
   ngx.header["Cache-Control"] = "no-store, no-cache, must-revalidate, private"

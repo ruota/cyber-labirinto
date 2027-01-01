@@ -23,12 +23,40 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Install devDependencies (tests only)
         run: npm install --no-audit --no-fund
-      - name: Lint (syntax, JSON, rules sync)
+      - name: Lint (syntax JS/TS/JSON/SH/PY, rules sync)
         run: npm run lint
       - name: Tests
         run: npm test
+      - name: Coverage gate (src/ line >= 90%, branch >= 75%, functions >= 85%)
+        if: matrix.node == '24'
+        run: >-
+          node --test --experimental-test-coverage
+          --test-coverage-include='src/**' --test-coverage-exclude='**/*.generated.js'
+          --test-coverage-lines=90 --test-coverage-branches=75 --test-coverage-functions=85
       - name: Benchmarks (smoke)
         run: node bench/bench.mjs
+
+  runtimes:
+    name: Bun + Deno runtime smokes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Install devDependencies
+        run: npm install --no-audit --no-fund
+      - name: Runtime smoke tests (real Bun and Deno servers)
+        run: node --test test/runtimes.test.js
+      - name: TypeScript examples syntax (bun build)
+        run: |
+          for f in examples/deno/main.ts examples/bun/server.ts examples/nextjs/middleware.ts test-fixtures/bun-server.ts test-fixtures/deno-server.ts; do
+            bun build "$f" --no-bundle --outfile /dev/null
+          done
 
   python:
     name: Python ${{ matrix.python }}
@@ -42,13 +70,52 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Install pytest
-        run: python -m pip install --upgrade pytest
-      - name: Python tests
+      - name: Install test dependencies (frameworks + Lua runtime)
+        run: python -m pip install --upgrade pytest fastapi starlette flask django lupa
+      - name: Python tests (core, ASGI/WSGI, real frameworks, Lua script)
         run: PYTHONPATH=python python -m pytest python/tests -q
 
+  integrations:
+    name: Nginx + Lua integration checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nginx and luajit
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq nginx-light luajit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Validate nginx config (nginx -t), Lua syntax (luajit), TS examples
+        run: bash scripts/check-integrations.sh
+
+  docker:
+    name: Docker build + container smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t cyber-labirinto:ci .
+      - name: Run upstream + container and verify behaviour
+        run: |
+          node -e "require('http').createServer((q,s)=>{s.setHeader('content-type','text/html; charset=utf-8');s.end('<!doctype html><html><body>UPSTREAM REAL</body></html>')}).listen(3100,'127.0.0.1')" &
+          sleep 0.5
+          docker run -d --name cl --network host -e UPSTREAM=http://127.0.0.1:3100 -e PORT=8080 cyber-labirinto:ci
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/__labirinto/health && break; sleep 0.3; done
+          curl -s http://127.0.0.1:8080/__labirinto/health | grep -q '"status":"ok"'
+          HUMAN=$(curl -s -H 'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36' -H 'Accept: text/html' -H 'Accept-Language: it' -H 'Accept-Encoding: identity' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Site: none' -H 'Cookie: a=b' http://127.0.0.1:8080/)
+          echo "$HUMAN" | grep -q 'UPSTREAM REAL'
+          echo "$HUMAN" | grep -q '/__cl/t/'
+          CODES=""
+          for i in $(seq 1 8); do CODES="$CODES $(curl -s -o /dev/null -w '%{http_code}' -H 'User-Agent: curl/8.5.0' -H 'Accept: */*' http://127.0.0.1:8080/admin/users)"; done
+          echo "bot statuses:$CODES"
+          echo "$CODES" | grep -q '429'
+          docker rm -f cl
+      - name: Container logs on failure
+        if: failure()
+        run: docker logs cl || true
+
   package:
-    name: Package check
+    name: Package checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +124,11 @@ jobs:
           node-version: '22'
       - name: npm pack dry-run
         run: npm pack --dry-run
-      - name: Python build check
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python wheel build
         run: |
           python -m pip install --upgrade build
-          python -m build --wheel python/ 2>/dev/null || echo "build skipped"
+          python -m build --wheel python/
+          ls python/dist

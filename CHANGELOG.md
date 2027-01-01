@@ -7,7 +7,48 @@ versioning: [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- Nothing yet.
+- Test suite grown from 66 JS + 15 Python to **79 JS + 26 Python** tests:
+  - `Reporter`: JSONL ordering, webhook batching, HMAC-SHA256 signature, retry,
+    queue drop, unreachable endpoint.
+  - CLI: `version`/`help`/argument errors, spawned `proxy` and `demo` processes.
+  - `blockMode: 'tarpit'` (blocked bots keep receiving fake pages, no 429).
+  - Reverse proxy: WebSocket upgrade pass-through, blocked-upgrade drop, clean
+    socket teardown; built-in health/metrics covered.
+  - Node adapter: 40 concurrent tarpit streams stay within the global byte
+    budget and are cleaned up.
+  - Real runtime smokes: Bun and Deno servers run the Fetch adapter
+    (`test/runtimes.test.js`, `test-fixtures/`).
+  - Dockerfile contract test (image file set runs the proxy) + real
+    `docker build`/container smoke in CI.
+  - Python: real FastAPI, Starlette, Flask and Django (ASGI + WSGI) tests;
+    WSGI honeypot injection implemented (parity with ASGI/Node); tarpit block
+    mode test.
+  - Lua OpenResty script: functional tests on an embedded Lua runtime with a
+    mocked `ngx` (honeytoken, probes, trap namespace, AI crawlers, shared-dict
+    block + expiry) and `luajit -bl` syntax check.
+  - `scripts/check-integrations.sh`: `nginx -t` on the example config, Lua
+    syntax, TypeScript example syntax; lint now also covers `.sh`, `.py` and
+    `.ts` (Node >= 23 type-stripping check).
+  - Coverage script (`npm run test:coverage`): 95.7% lines / 83.4% branches /
+    89.2% functions on `src/`, enforced in CI (90/75/85).
+  - CI: Bun + Deno jobs, Docker build + container smoke, nginx/Lua integration
+    job, Python matrix installs real frameworks + lupa.
+- Detection: explicit `ua.ai_crawler` signal (GPTBot, ClaudeBot, CCBot,
+  Bytespider, PerplexityBot, Amazonbot, Applebot-Extended, Meta-ExternalAgent,
+  ...) weight 25; `Applebot-Extended` excluded from verified good bots.
+- Python package README + PyPI metadata; terminal demo image in READMEs.
+
+### Fixed
+- Reporter: JSONL appends are serialised (event order preserved on disk) and
+  `close()` now waits for pending file writes; `appendFile` from
+  `node:fs/promises`.
+- Proxy: WebSocket upgrades now tear down both sockets on `close`/`error`/`end`
+  (half-open HTTP server sockets previously leaked and blocked shutdown).
+- Lua script: `string.format` on a template containing `%` no longer crashes
+  (placeholder substitution); expired blocks no longer re-block forever (strike
+  counter resets after the window); AI crawler signal added for parity.
+- Python: good-bot fast path returned a dict without `hard` (KeyError).
+- Dockerfile: `PORT`/`UPSTREAM` env vars are honoured by the default command.
 
 ## [0.1.0] — 2026-01-01
 

@@ -2,7 +2,7 @@
 // Prometheus text metrics. All network/file operations are best-effort and never
 // block or break request handling.
 import { createHmac } from 'node:crypto';
-import { appendFile } from 'node:fs';
+import { appendFile } from 'node:fs/promises';
 
 export class Reporter {
   constructor({ logFile = null, webhook = null } = {}) {
@@ -12,17 +12,21 @@ export class Reporter {
     this.batchSize = (webhook && webhook.batchSize) || 50;
     this.flushMs = (webhook && webhook.flushMs) || 2000;
     this.maxQueue = (webhook && webhook.maxQueue) || 2000;
+    this.retryBaseMs = (webhook && webhook.retryBaseMs) || 250;
     this.queue = [];
     this.timer = null;
     this.sending = false;
     this.stats = { queued: 0, sent: 0, failed: 0, dropped: 0, fileErrors: 0 };
+    this.fileQueue = Promise.resolve();
   }
 
   handle(event) {
     if (this.logFile) {
-      appendFile(this.logFile, JSON.stringify(event) + '\n', (err) => {
-        if (err) this.stats.fileErrors++;
-      });
+      const line = JSON.stringify(event) + '\n';
+      // Serialised appends: preserves event order on disk and lets close() wait.
+      this.fileQueue = this.fileQueue
+        .then(() => appendFile(this.logFile, line))
+        .catch(() => { this.stats.fileErrors++; });
     }
     if (this.url) {
       if (this.queue.length >= this.maxQueue) {
@@ -63,7 +67,7 @@ export class Reporter {
         for (let attempt = 0; attempt < 3 && !delivered; attempt++) {
           if (attempt > 0) {
             await new Promise((resolve) => {
-              const t = setTimeout(resolve, 250 * 2 ** attempt);
+              const t = setTimeout(resolve, this.retryBaseMs * 2 ** attempt);
               if (typeof t.unref === 'function') t.unref();
             });
           }
@@ -95,6 +99,7 @@ export class Reporter {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     await this.flush().catch(() => {});
+    await this.fileQueue.catch(() => {});
   }
 }
 

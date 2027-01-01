@@ -6,7 +6,7 @@
   <a href="https://github.com/cyber-labirinto/cyber-labirinto/actions/workflows/ci.yml"><img src="https://github.com/cyber-labirinto/cyber-labirinto/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-success.svg" alt="zero dipendenze">
-  <img src="https://img.shields.io/badge/tests-81%20passing-brightgreen.svg" alt="test">
+  <img src="https://img.shields.io/badge/tests-105%20passing-brightgreen.svg" alt="test">
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PR-welcome-purple.svg" alt="PR welcome"></a>
 </p>
 
@@ -354,16 +354,53 @@ bot spreca il proprio budget.
 
 Idee e PR sono benvenuti — vedi [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Sviluppo
+## Test — cosa è realmente verificato
+
+Tutto ciò che segue viene eseguito in CI a ogni push (`.github/workflows/ci.yml`).
+Le voci marcate *locale* sono state eseguite anche nella sandbox di sviluppo.
+
+| Area | Come è testata | Dove |
+|---|---|---|
+| Core JS (detector, scoring con decadimento, policy, store, labirinto, casualità, honeytoken, sincronia regole) | 79 test Node (`node --test`) | Node 18 / 20 / 22 / 24 (CI) |
+| Adapter Node: `http` raw, middleware Connect/Express, iniezione honeypot (`writeHead`, gzip, oversize, chunked), 429, blackhole, blockMode tarpit, 40 stream concorrenti limitati, metriche | server HTTP locali reali | matrice Node |
+| **Express 5** e **Fastify 5** | framework reali, richieste reali su localhost | matrice Node |
+| Adapter Fetch | test con `Request`/`Response`/`ReadableStream` di Node, poi **server reali Bun 1.x e Deno 2.x** (`test-fixtures/*-server.ts`) | job Bun + Deno |
+| Reverse proxy: passthrough HTTP, body, XFF, iniezione, trap, stream, health, metriche protette, **upgrade WebSocket** (pass + bloccato), shutdown pulito | upstream reale + socket raw | matrice Node |
+| CLI: `version`, `help`, errori argomenti, `proxy` e `demo` lanciati come processi (login, escalation, stats) | spawn + HTTP | matrice Node |
+| Reporter: ordine JSONL, batch webhook, firma HMAC-SHA256, retry dopo 500, drop coda, endpoint irraggiungibile | server HTTP locale | matrice Node |
+| Contratto Dockerfile: il set di COPY basta a eseguire il proxy | directory temporanea + CLI | matrice Node + locale |
+| Immagine Docker | `docker build` reale + container + health/umano/bot | job CI `docker` |
+| Core Python + middleware ASGI/WSGI (iniezione honeypot su entrambi, stream, blackhole, block mode tarpit) | 26 test pytest | Python 3.9 / 3.12 (CI) |
+| Python con **FastAPI, Starlette, Flask, Django reali** (ASGI + WSGI) | app reali chiamate via entry point ASGI/WSGI | matrice Python |
+| Script Lua OpenResty | test funzionali su runtime Lua embedded con `ngx` simulato (scoring, tarpit, honeytoken, AI crawler, blocco shared-dict + scadenza) + `luajit -bl` | matrice Python (lupa) + job `integrations` |
+| Config Nginx di esempio | `nginx -t` con wrapper temporaneo | job CI `integrations` |
+| Esempi TypeScript (`deno`, `bun`, `nextjs`, fixture) | `bun build --no-bundle` + fixture eseguite | job CI `runtimes` |
+| Parità regole e dati finti JS ↔ Python | asserzioni di uguaglianza in entrambe le suite | entrambe |
+| Lint | sintassi JS/TS, JSON, shell (`bash -n`), AST Python, sincronia regole | ogni job Node |
+
+Copertura di `src/` (Node 24, `--experimental-test-coverage`, file generati esclusi):
+**95,7% righe, 83,4% branch, 89,2% funzioni**; la CI fallisce sotto 90 / 75 / 85.
+
+**Non coperto end-to-end (detto onestamente):**
+- Runtime Cloudflare Workers: l'esempio Worker è solo colla sottile sopra
+  l'adapter Fetch, testato su Node, Bun e Deno, ma non eseguito dentro `workerd`.
+- Runtime Next.js: `examples/nextjs/middleware.ts` è solo controllato a livello di sintassi.
+- OpenResty/Nginx live su traffico reale: config validata con `nginx -t`, logica
+  Lua testata funzionalmente con `ngx` simulato; nessun E2E OpenResty.
+- Soak/load test su scala internet: esistono solo il test dei 40 stream concorrenti
+  e i micro-benchmark.
 
 ```bash
-npm test          # 66 test: detector, labyrinth, tarpit, adapter, proxy, Express/Fastify
-npm run lint      # controllo sintassi + JSON + sincronia regole (zero dipendenze)
-npm run bench     # micro-benchmark
-npm run demo      # finto SaaS demo su :8099
-PYTHONPATH=python pytest python/tests -q   # 15 test Python
-node scripts/build-rules.mjs               # rigenera copie JS/Python delle regole
+npm test                  # 79 test (Node 18+)
+npm run test:coverage     # report copertura per src/
+npm run lint              # sintassi JS/TS/JSON/SH/PY + sincronia regole
+npm run check:integrations # nginx -t, luajit, esempi TS
+npm run bench             # micro-benchmark
+npm run demo              # finto SaaS demo su :8099
+npm run test:python       # 26 test (pip install pytest fastapi starlette flask django lupa)
+node scripts/build-rules.mjs  # rigenera copie JS/Python delle regole
 ```
+
 
 ## Licenza
 

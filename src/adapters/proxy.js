@@ -66,8 +66,19 @@ export function createProxyServer({ upstream, host = '127.0.0.1', port = 0, ...l
       upstreamSocket.pipe(socket);
       socket.pipe(upstreamSocket);
     });
-    upstreamSocket.on('error', () => socket.destroy());
-    socket.on('error', () => upstreamSocket.destroy());
+    // Tear down both sides together: pipe() alone does not propagate destroy().
+    const teardown = () => {
+      try { socket.destroy(); } catch { /* ignore */ }
+      try { upstreamSocket.destroy(); } catch { /* ignore */ }
+    };
+    // HTTP server sockets are allowHalfOpen: 'end' must also tear down, or a
+    // half-closed WebSocket would keep both sockets alive forever.
+    upstreamSocket.on('error', teardown);
+    upstreamSocket.on('close', teardown);
+    upstreamSocket.on('end', teardown);
+    socket.on('error', teardown);
+    socket.on('close', teardown);
+    socket.on('end', teardown);
   });
 
   function proxyPass(req, res, target, info) {
