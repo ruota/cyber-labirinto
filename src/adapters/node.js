@@ -302,7 +302,7 @@ export function createLabirinto(userConfig = {}) {
       if (decision.inject && cfg.injectHoneypots && info.method !== 'HEAD') {
         try { attachHoneypotInjector(res, engine.snippetFor(decision.botId, info.path), cfg.injectMaxBytes); } catch { /* ignore */ }
       }
-      res.on('finish', () => engine.recordResponse(decision.botId, res.statusCode));
+      res.on('finish', () => engine.recordResponse(decision.botId, res.statusCode, info.path));
       if (typeof next === 'function') { next(); return true; }
       return false;
     }

@@ -6,9 +6,13 @@ import { Detector, pathHash } from './detector.js';
 import { decide } from './policy.js';
 import { BoundedStore } from './store.js';
 import { Labyrinth } from './labyrinth/index.js';
-import { token, randomId } from './hash.js';
+import { token, randomId, verifyTag } from './hash.js';
 
 const EVENT_THROTTLE_MS = 5000;
+// Static subresources are fetched in bursts by real browsers: they must not
+// feed velocity / timing / path-diversity counters (or a single page load
+// would look like a bot). They are still inspected for probes and honeytokens.
+const STATIC_RE = /\.(?:js|mjs|css|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|eot|otf|mp4|webm|mp3|ogg|wav|pdf|wasm|zip|gz|br)$/i;
 
 export class Engine {
   constructor(userConfig = {}) {
@@ -48,6 +52,8 @@ export class Engine {
   }
 
   findIssuedCredential(info) {
+    const secret = this.cfg.secret;
+    const hasRegistry = this.secretStore.size > 0;
     const h = info.headers || {};
     const candidates = [];
     const push = (v) => {
@@ -83,7 +89,10 @@ export class Engine {
     for (const cand of candidates) {
       if (checked++ >= 40) break;
       if (cand === this.cfg.identityCookieName) continue;
-      if (this.secretStore.get(token(this.cfg.secret, 'cred', cand))) return true;
+      if (hasRegistry && this.secretStore.get(token(secret, 'cred', cand))) return true;
+      // Stateless verification: sealed credentials carry a keyed tag, so any
+      // instance sharing the secret recognises them even without the registry.
+      if (cand.length >= 12 && cand.length <= 64 && verifyTag(secret, cand)) return true;
     }
     return false;
   }
@@ -154,15 +163,20 @@ export class Engine {
     rec.requests++;
     rec.total++;
     rec.lastSeen = now;
-    if (now - rec.window.start > this.velocityWindowMs) {
-      rec.window.start = now;
-      rec.window.count = 0;
+    const isStatic = (info.method === 'GET' || info.method === 'HEAD') && STATIC_RE.test(info.path);
+    info.subresource = isStatic;
+    info.preflight = info.method === 'OPTIONS';
+    if (!isStatic) {
+      if (now - rec.window.start > this.velocityWindowMs) {
+        rec.window.start = now;
+        rec.window.count = 0;
+      }
+      rec.window.count++;
+      rec.times.push(now);
+      if (rec.times.length > 12) rec.times.shift();
+      rec.paths.push(pathHash(info.path));
+      if (rec.paths.length > 20) rec.paths.shift();
     }
-    rec.window.count++;
-    rec.times.push(now);
-    if (rec.times.length > 12) rec.times.shift();
-    rec.paths.push(pathHash(info.path));
-    if (rec.paths.length > 20) rec.paths.shift();
 
     // --- fast path: already blocked, skip detection entirely ---
     if (rec.blockedUntil > now) {
@@ -241,8 +255,9 @@ export class Engine {
     return out;
   }
 
-  recordResponse(botId, status) {
+  recordResponse(botId, status, path = '') {
     if (status !== 404 && status !== 401) return;
+    if (path && STATIC_RE.test(path)) return;
     const rec = this.store.get(botId);
     if (!rec) return;
     rec[status === 404 ? 'notFound' : 'notFound']++;

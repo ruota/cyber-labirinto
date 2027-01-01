@@ -39,8 +39,33 @@ versioning: [Semantic Versioning](https://semver.org/).
   prefix, realistic credentials + registry, coherent login/poll/job state,
   jittered pacing) except `identityCookie`/`serverHeader` (Node/Fetch only).
 
+### Fixed (P0 review)
+- **Human false positives (asset burst / NAT)**: static subresources
+  (`.js/.css/images/fonts/...`) no longer feed velocity, timing, path-diversity
+  or no-cookie signals, `OPTIONS` preflights are not penalised for missing
+  cookies, and 404 ratios ignore asset paths (`recordResponse(botId, status,
+  path)`; wired through Node/Fastify/proxy/Fetch and Python). A browser loading
+  50 assets behind NAT stays at score 0; probes on `.zip`/`.sql` assets are still
+  detected by path rules.
+- **Registry flood**: export streams no longer register generated credentials
+  (a 2 MB CSV would have evicted everything else). Credentials are now sealed
+  with a keyed tag (`keyedTag`/`verifyTag`, JS + Python): any instance sharing
+  the deployment secret verifies reuse statelessly; the bounded registry stays
+  as a fast path only.
+- **TarpitPool starvation**: the tick now walks a snapshot with a rotating
+  cursor, so with a tight budget every connection gets bytes (round-robin
+  across ticks) instead of only the first few.
+- **Shared deployment fingerprint**: accent colour, version string and workspace
+  name are derived from the secret (`buildCss`, `version`, `workspaceFor`);
+  "Acme Workspace" and "v4.12.3" are no longer constants.
+- Python adapter parity for the above (subresource handling, sealed credentials,
+  stream non-registration, per-deployment CSS/version/workspace).
+- Tests: 92 JS + 30 Python (asset burst/NAT, preflight, 404 on assets, static
+  probe, cross-instance credential reuse, stream no-flood, pool fairness,
+  per-deployment variant).
+
 ### Added
-- Test suite grown from 66 JS + 15 Python to **85 JS + 26 Python** tests:
+- Test suite grown from 66 JS + 15 Python to **92 JS + 30 Python** tests:
   - `Reporter`: JSONL ordering, webhook batching, HMAC-SHA256 signature, retry,
     queue drop, unreachable endpoint.
   - CLI: `version`/`help`/argument errors, spawned `proxy` and `demo` processes.

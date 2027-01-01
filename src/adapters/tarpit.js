@@ -29,6 +29,7 @@ export class TarpitPool {
     this.totalBytes = 0;
     this.totalFinished = 0;
     this.rejected = 0;
+    this.cursor = 0;
   }
 
   get size() {
@@ -99,18 +100,25 @@ export class TarpitPool {
     // token bucket with a small burst allowance (2 ticks worth)
     this.budget = Math.min(this.budget + (this.bytesPerSecond * dt) / 1000, (this.bytesPerSecond * this.tickMs * 2) / 1000);
 
-    let i = 0;
+    // Snapshot + rotating start index: with a tight budget only a few entries
+    // can be written per tick, so always starting at index 0 would starve the
+    // rest. Each tick resumes where the previous one stopped.
+    const snapshot = this.entries.slice();
+    let idx = this.cursor % snapshot.length;
+    let visited = 0;
     let finishedAny = false;
-    while (i < this.entries.length && this.budget > 0) {
-      const entry = this.entries[i];
-      if (entry.closed) { this.remove(entry); finishedAny = true; continue; }
-      if (now < entry.nextAt) { i++; continue; }
+    while (visited < snapshot.length && this.budget > 0) {
+      const entry = snapshot[idx];
+      idx = (idx + 1) % snapshot.length;
+      visited++;
+      if (!entry || entry.removed) continue;
+      if (now < entry.nextAt) continue;
       if (now >= entry.deadline || entry.sent >= entry.maxBytes) {
         this.finish(entry);
         finishedAny = true;
         continue;
       }
-      if (entry.paused) { i++; continue; }
+      if (entry.paused) continue;
 
       if (entry.chunk === null) {
         const next = this.pull(entry);
@@ -120,7 +128,7 @@ export class TarpitPool {
       const remaining = entry.chunk.length - entry.offset;
       const budgetLeft = entry.maxBytes - entry.sent;
       const take = Math.min(this.chunkSize, remaining, Math.floor(this.budget), budgetLeft);
-      if (take <= 0) { i++; continue; }
+      if (take <= 0) continue;
 
       const piece = entry.offset === 0 && take === entry.chunk.length
         ? entry.chunk
@@ -147,10 +155,9 @@ export class TarpitPool {
       if (entry.sent >= entry.maxBytes || now >= entry.deadline) {
         this.finish(entry);
         finishedAny = true;
-        continue;
       }
-      i++;
     }
+    this.cursor = idx;
     if (finishedAny) this.active = this.entries.length;
   }
 

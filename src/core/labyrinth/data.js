@@ -6,7 +6,7 @@
 // and IPs come from RFC 5737 ranges; no email is ever sent and no real person
 // is represented.
 import fakeData from './fake_data.generated.js';
-import { prng } from '../hash.js';
+import { prng, keyedTag, TAG_CHARS } from '../hash.js';
 
 const UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const ALNUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -27,12 +27,17 @@ export function todayMs(now = Date.now()) {
 export function makeGen(seed, opts = {}) {
   const r = prng(seed);
   const onSecret = typeof opts.onSecret === 'function' ? opts.onSecret : null;
+  const secretKey = typeof opts.secret === 'string' ? opts.secret : '';
   const register = (value) => {
     if (onSecret && typeof value === 'string' && value.length >= 12) {
       try { onSecret(value); } catch { /* never break rendering because of reporting */ }
     }
     return value;
   };
+  // Seals a fake credential with a keyed tag: looks like random characters but
+  // can be verified by any instance sharing the deployment secret (no shared
+  // registry required). Tag length is part of the credential length.
+  const seal = (body, alphabet = TAG_CHARS.alnum) => (secretKey ? body + keyedTag(secretKey, body, 8, alphabet) : body);
   const pick = (a) => a[Math.floor(r() * a.length)];
   const int = (min, max) => min + Math.floor(r() * (max - min + 1));
   const str = (alphabet, n) => {
@@ -105,15 +110,15 @@ export function makeGen(seed, opts = {}) {
     activity: (who) => `${who || name()} ${pick(fakeData.activityVerbs)}`,
     // Realistic-looking credentials. None carries a marker: reuse is detected
     // through the internal honeytoken registry.
-    apiKey: () => register('ak_' + pick(['live', 'test']) + '_' + str(ALNUM, 28)),
-    stripeKey: () => register('sk_live_' + str(ALNUM, 24)),
-    webhookSecret: () => register('whsec_' + str(ALNUM, 32)),
-    refreshToken: () => register('rt_' + str(ALNUM, 30)),
-    awsAccessKey: () => register('AKIA' + str(UPPER, 16)),
-    awsSecret: () => register(str(B64_CHARS, 40)),
-    dbPassword: () => register(str(SECRET_CHARS, 24)),
-    jwtSecret: () => register(str(ALNUM, 48)),
-    smtpPassword: () => register(str(ALNUM, 20)),
+    apiKey: () => register(seal('ak_' + pick(['live', 'test']) + '_' + str(ALNUM, 20))),
+    stripeKey: () => register(seal('sk_live_' + str(ALNUM, 16))),
+    webhookSecret: () => register(seal('whsec_' + str(ALNUM, 24))),
+    refreshToken: () => register(seal('rt_' + str(ALNUM, 22))),
+    awsAccessKey: () => register(seal('AKIA' + str(UPPER, 8), TAG_CHARS.upper)),
+    awsSecret: () => register(seal(str(B64_CHARS, 32), TAG_CHARS.b64)),
+    dbPassword: () => register(seal(str(SECRET_CHARS, 16))),
+    jwtSecret: () => register(seal(str(ALNUM, 40))),
+    smtpPassword: () => register(seal(str(ALNUM, 12))),
     session: () => 'sess_' + str(B62, 32),
     csrf: () => 'csrf_' + str(B62, 24),
     jwt: () => 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + str(ALNUM, 48) + '.' + str(ALNUM, 43),

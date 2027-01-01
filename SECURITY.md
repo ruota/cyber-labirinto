@@ -61,6 +61,6 @@ Out of scope:
   `maxDurationMs`, `maxBytesPerStream`, `maxEntries`) at sane values.
 - Keep `metricsToken` set if you expose the proxy metrics endpoint.
 - Verify webhook signatures with your `webhook.secret`.
-- Never issue real credentials that look like the maze's generated secrets; the legacy `clh_` prefix remains reserved and flagged.
+- Never issue real credentials that look like the maze's sealed secrets (8-char keyed tag at the end); the legacy `clh_` prefix remains reserved and flagged.
 - Do not expose the store or raw events to untrusted parties; they contain
   client UA snippets and hashed identities (and raw IPs only if `includeIp`).

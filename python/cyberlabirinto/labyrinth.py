@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs
 
-from .hash import token
+from .hash import token, seal as _seal_value, TAG_CHARS
 
 _DIR = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(_DIR, "fake_data.json"), "r", encoding="utf-8") as _f:
@@ -31,7 +31,7 @@ _B64 = _ALNUM + "+/"
 _SECRET_CHARS = _ALNUM + "!@#%^*-_"
 _B62 = _ALNUM
 
-CSS = (
+CSS_TEMPLATE = (
     "body{margin:0;font:14px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;"
     "background:#f4f6f9;color:#1f2933}header{display:flex;gap:20px;align-items:center;"
     "background:#0f172a;color:#e2e8f0;padding:0 20px;height:50px}.logo{font-weight:700;color:#fff}"
@@ -40,14 +40,25 @@ CSS = (
     ".card{background:#fff;border:1px solid #e4e7eb;border-radius:8px;padding:16px;margin-bottom:14px}"
     "table{width:100%;border-collapse:collapse;background:#fff;font-size:13px}"
     "th,td{text-align:left;padding:7px 9px;border-bottom:1px solid #eef1f4}th{color:#52606d;font-size:12px}"
-    "a{color:#2563eb;text-decoration:none}.muted{color:#7b8794;font-size:12px}"
-    ".tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#e6efff;color:#1d4ed8}"
+    "a{color:__ACCENT__;text-decoration:none}.muted{color:#7b8794;font-size:12px}"
+    ".tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#eef2ff;color:__ACCENT_DARK__}"
     ".err{background:#ffe3e3;border:1px solid #f5b5b5;padding:10px;border-radius:6px;margin-bottom:12px}"
     "pre{background:#0f172a;color:#d7e0ea;padding:14px;border-radius:8px;overflow:auto;font-size:12px}"
     "footer{max-width:1000px;margin:24px auto;padding:0 18px;color:#7b8794;font-size:12px}"
     "input,button{font:inherit;padding:7px 10px;border:1px solid #cbd2d9;border-radius:6px}"
-    "button{background:#2563eb;color:#fff;border-color:#2563eb}"
+    "button{background:__ACCENT__;color:#fff;border-color:__ACCENT__}"
 )
+
+ACCENTS = [
+    ("#2563eb", "#1d4ed8"), ("#0f766e", "#115e59"), ("#7c3aed", "#6d28d9"),
+    ("#c2410c", "#9a3412"), ("#be123c", "#9f1239"), ("#047857", "#065f46"),
+    ("#b45309", "#92400e"), ("#0369a1", "#075985"), ("#4338ca", "#3730a3"),
+    ("#a21caf", "#86198f"),
+]
+
+
+def build_css(accent, accent_dark):
+    return CSS_TEMPLATE.replace("__ACCENT_DARK__", accent_dark).replace("__ACCENT__", accent)
 
 
 def esc(value):
@@ -64,13 +75,18 @@ def cursor_page(value):
 
 
 class FakeGen:
-    def __init__(self, seed=None, on_secret=None):
+    def __init__(self, seed=None, on_secret=None, secret=None):
         if seed is not None:
             from .hash import cyrb53
             self.r = random.Random(cyrb53(str(seed)))
         else:
             self.r = random.Random(int.from_bytes(os.urandom(16), "big"))
         self._on_secret = on_secret
+        self._secret_key = secret or ""
+
+    def _seal(self, body, alphabet=TAG_CHARS["alnum"]):
+        value = _seal_value(self._secret_key, body, alphabet) if self._secret_key else body
+        return self.secret(value)
 
     def secret(self, value):
         if self._on_secret and isinstance(value, str) and len(value) >= 12:
@@ -166,31 +182,31 @@ class FakeGen:
         )
 
     def api_key(self):
-        return self.secret("ak_" + self.pick(["live", "test"]) + "_" + self.str(_ALNUM, 28))
+        return self._seal("ak_" + self.pick(["live", "test"]) + "_" + self.str(_ALNUM, 20))
 
     def aws_access_key(self):
-        return self.secret("AKIA" + self.str(_UPPER, 16))
+        return self._seal("AKIA" + self.str(_UPPER, 8), TAG_CHARS["upper"])
 
     def aws_secret(self):
-        return self.secret(self.str(_B64, 40))
+        return self._seal(self.str(_B64, 32), TAG_CHARS["b64"])
 
     def stripe_key(self):
-        return self.secret("sk_live_" + self.str(_ALNUM, 24))
+        return self._seal("sk_live_" + self.str(_ALNUM, 16))
 
     def webhook_secret(self):
-        return self.secret("whsec_" + self.str(_ALNUM, 32))
+        return self._seal("whsec_" + self.str(_ALNUM, 24))
 
     def db_password(self):
-        return self.secret(self.str(_SECRET_CHARS, 24))
+        return self._seal(self.str(_SECRET_CHARS, 16))
 
     def jwt_secret(self):
-        return self.secret(self.str(_ALNUM, 48))
+        return self._seal(self.str(_ALNUM, 40))
 
     def smtp_password(self):
-        return self.secret(self.str(_ALNUM, 20))
+        return self._seal(self.str(_ALNUM, 12))
 
     def refresh_token(self):
-        return self.secret("rt_" + self.str(_ALNUM, 30))
+        return self._seal("rt_" + self.str(_ALNUM, 22))
 
     def csrf(self):
         return "csrf_" + self.str(_ALNUM, 24)
@@ -220,7 +236,9 @@ def honeypot_snippet(secret, bot_id, prefix, page_path=""):
         href, style, rel, esc(text))
 
 
-def layout(brand, title, content, domain, snippet, refresh=0):
+def layout(brand, title, content, domain, snippet, refresh=0, css=None, version="4.12.3", workspace="Workspace"):
+    if css is None:
+        css = build_css("#2563eb", "#1d4ed8")
     nav = "".join(
         '<a href="{}">{}</a>'.format(href, label)
         for href, label in [
@@ -235,13 +253,13 @@ def layout(brand, title, content, domain, snippet, refresh=0):
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         "<title>{} · {}</title>{}<style>{}</style></head><body>"
         '<header><div class="logo">{}</div><nav>{}</nav>'
-        '<div class="muted">Acme Workspace · ops@{}</div></header>'
-        "<main>{}</main><footer>© {} {}, Inc. · v4.12.3 · "
+        '<div class="muted">{} · ops@{}</div></header>'
+        "<main>{}</main><footer>© {} {}, Inc. · v{} · "
         '<a href="/status">System status</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>'
         "</footer>{}</body></html>"
     ).format(
-        esc(title), esc(brand), meta, CSS, esc(brand), nav, esc(domain),
-        content, year, esc(brand), snippet,
+        esc(title), esc(brand), meta, css, esc(brand), nav, esc(workspace), esc(domain),
+        content, year, esc(brand), esc(version), snippet,
     )
 
 
@@ -257,16 +275,17 @@ def _table(headers, rows):
 
 
 def render(path, method, query, brand, *, domain, seed, state, on_secret, prefix, snippet,
-           n=1, next_cursor="2.x", meta_seed="meta"):
+           n=1, next_cursor="2.x", meta_seed="meta", secret=None, css=None, version="4.12.3",
+           workspace="Workspace"):
     """Returns a page dict: {status, content_type, body, stream_kind?, delay_ms}."""
-    g = FakeGen(seed, on_secret)
+    g = FakeGen(seed, on_secret, secret)
     p = (path or "/").lower()
     method = (method or "GET").upper()
     state = state if isinstance(state, dict) else {}
 
     def page(title, content, refresh=0, status=200):
         return {"status": status, "content_type": "text/html; charset=utf-8",
-                "body": layout(brand, title, content, domain, snippet, refresh)}
+                "body": layout(brand, title, content, domain, snippet, refresh, css, version, workspace)}
 
     def json_page(obj, status=200):
         return {"status": status, "content_type": "application/json; charset=utf-8",
@@ -541,9 +560,9 @@ def render(path, method, query, brand, *, domain, seed, state, on_secret, prefix
     return page("Not found", content, status=404)
 
 
-def stream_chunks(kind, seed=None, on_secret=None):
+def stream_chunks(kind, seed=None, on_secret=None, secret=None):
     """Infinite generator of plausible export chunks (deterministic for a given seed)."""
-    g = FakeGen(seed, on_secret)
+    g = FakeGen(seed, on_secret, secret)
     if kind == "invoices_csv":
         yield "invoice_id,customer,amount,currency,status,issued_at,card_last4\n"
         while True:

@@ -6,6 +6,11 @@ import secrets
 
 B62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _ALNUM = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+TAG_UPPER = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+TAG_B64 = _ALNUM + "+/"
+TAG_ALPHABETS = (_ALNUM, TAG_UPPER, TAG_B64)
+TAG_CHARS = {"alnum": _ALNUM, "upper": TAG_UPPER, "b64": TAG_B64}
+TAG_LEN = 8
 
 
 def _imul(a, b):
@@ -54,3 +59,23 @@ def alnum(rng, n):
 def prng(seed_str):
     r = random.Random(cyrb53(str(seed_str)))
     return r
+
+
+def keyed_tag(secret, body, length=TAG_LEN, alphabet=_ALNUM):
+    """Deterministic keyed tag (looks random in the given alphabet)."""
+    r = prng(secret + "\x03tag\x03" + body)
+    return "".join(r.choice(alphabet) for _ in range(length))
+
+
+def verify_tag(secret, candidate):
+    """Stateless verification of a sealed credential (any instance sharing the secret)."""
+    if not isinstance(candidate, str) or not (12 <= len(candidate) <= 64):
+        return False
+    body, tag = candidate[:-TAG_LEN], candidate[-TAG_LEN:]
+    return any(keyed_tag(secret, body, TAG_LEN, alpha) == tag for alpha in TAG_ALPHABETS)
+
+
+def seal(secret, body, alphabet=_ALNUM):
+    if not secret:
+        return body
+    return body + keyed_tag(secret, body, TAG_LEN, alphabet)

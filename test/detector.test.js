@@ -336,6 +336,73 @@ test('blockMode tarpit keeps serving maze pages for blocked bots instead of 429'
   assert.ok(d.retryAfterSec >= 1);
 });
 
+test('browser page load with many static assets never traps a human (burst/NAT safety)', () => {
+  const { engine, human, advance } = make();
+  // one HTML navigation
+  const page = engine.inspect(human({ path: '/pricing' }));
+  assert.equal(page.action, 'pass');
+  // 45 subresources in ~1s, some without cookies (e.g. CDN/cookieless) — all with browser headers
+  const assets = ['.js', '.css', '.png', '.woff2', '.svg', '.jpg', '.webp', '.ico', '.map'];
+  for (let i = 0; i < 45; i++) {
+    const headers = { ...HUMAN_HEADERS, 'sec-fetch-mode': 'no-cors', 'sec-fetch-site': 'same-origin' };
+    if (i % 3 === 0) delete headers.cookie;
+    const d = engine.inspect(human({ path: `/assets/app-${i}${assets[i % assets.length]}`, headers }));
+    assert.equal(d.action, 'pass', `asset ${i} must pass, got ${d.action} score ${d.score}`);
+    assert.ok(d.score < 20, `asset ${i} score too high: ${d.score}`);
+    advance(20);
+  }
+  // the next navigation is still a clean human
+  const again = engine.inspect(human({ path: '/pricing' }));
+  assert.equal(again.action, 'pass');
+  assert.equal(again.score, 0);
+  const rec = engine.store.get(engine.botId({ ip: '203.0.113.5', ua: HUMAN_HEADERS['user-agent'] }));
+  assert.equal(rec.window.count, 2, 'only non-static requests count toward velocity');
+});
+
+test('CORS preflight without cookies is not penalised; API bursts still escalate', () => {
+  const { engine, human, advance } = make();
+  const pre = { ...HUMAN_HEADERS, 'sec-fetch-mode': 'cors', 'sec-fetch-site': 'same-origin', origin: 'https://app.example' };
+  delete pre.cookie;
+  const p = engine.inspect(human({ path: '/api/v1/users', method: 'OPTIONS', headers: pre }));
+  assert.equal(p.action, 'pass');
+  assert.ok(!p.reasons.some((r) => r.id === 'session.noCookies'));
+  // a scripted client calling the API repeatedly with browser headers (cookies included)
+  const actions = [];
+  for (let i = 0; i < 20; i++) {
+    actions.push(engine.inspect(human({ ip: '203.0.113.44', path: '/api/v1/users', headers: { ...HUMAN_HEADERS, accept: 'application/json' } })).action);
+    advance(50);
+  }
+  assert.ok(actions.includes('tarpit'), `API burst should be trapped: ${actions.join(',')}`);
+});
+
+test('path probes on static extensions are still detected and tarpitted', () => {
+  const { engine } = make();
+  const d = engine.inspect({ ip: '198.51.100.60', path: '/backup-db.zip', method: 'GET', headers: CURL });
+  assert.ok(d.reasons.some((r) => r.id === 'path.backup'));
+  assert.equal(d.action, 'tarpit');
+  // static subresources never contribute velocity or no-cookie signals, even
+  // for curl (which is still scored on its UA and eventually tarpitted)
+  for (let i = 0; i < 30; i++) {
+    const r = engine.inspect({ ip: '198.51.100.61', path: `/app-${i % 4}.js`, method: 'GET', headers: CURL });
+    assert.ok(!r.reasons.some((x) => x.id === 'behavior.velocity'), 'no velocity on static');
+    assert.ok(!r.reasons.some((x) => x.id === 'session.noCookies'), 'no cookie signal on static');
+  }
+});
+
+test('404 ratio ignores static subresources', () => {
+  const high = { suspect: 5000, tarpit: 6000, block: 7000 };
+  const { engine, human, now } = make({ thresholds: high });
+  const info = human({ ip: '203.0.113.65' });
+  const id = engine.botId({ ip: info.ip, ua: HUMAN_HEADERS['user-agent'] });
+  for (let n = 0; n < 6; n++) engine.inspect(info);
+  for (let n = 0; n < 10; n++) engine.recordResponse(id, 404, `/missing-${n}.png`);
+  const after = engine.inspect(info);
+  assert.ok(!after.reasons.some((x) => x.id === 'behavior.notFoundRate'));
+  for (let n = 0; n < 5; n++) engine.recordResponse(id, 404, `/missing-${n}`);
+  const after2 = engine.inspect(info);
+  assert.ok(after2.reasons.some((x) => x.id === 'behavior.notFoundRate'));
+});
+
 test('BoundedStore caps entries, expires records, refreshes LRU on get', () => {
   let t = 1000;
   const store = new BoundedStore({ maxEntries: 3, ttlMs: 100, sweepIntervalMs: 0, now: () => t });

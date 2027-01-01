@@ -382,3 +382,89 @@ def test_wsgi_human_bot_and_stream():
             assert body.startswith(b"id,email,name")
             break
     assert got_stream, "expected a csv stream response"
+
+
+# ---------------------------------------------------------------------------
+# P0 regression tests: burst/NAT safety, sealed credentials, stream registry,
+# per-deployment fingerprints
+# ---------------------------------------------------------------------------
+
+def test_browser_asset_burst_and_preflight_do_not_trap_a_human():
+    lab, _ = make()
+    page = lab.inspect(ip="203.0.113.5", path="/pricing", method="GET", headers=HUMAN_HEADERS)
+    assert page["action"] == "pass" and page["score"] == 0
+    assets = [".js", ".css", ".png", ".woff2", ".svg", ".jpg", ".ico"]
+    for i in range(40):
+        headers = dict(HUMAN_HEADERS)
+        headers["sec-fetch-mode"] = "no-cors"
+        headers["sec-fetch-site"] = "same-origin"
+        if i % 3 == 0:
+            headers.pop("cookie", None)
+        d = lab.inspect(ip="203.0.113.5", path="/assets/app-{}{}".format(i, assets[i % len(assets)]),
+                        method="GET", headers=headers)
+        assert d["action"] == "pass", "asset %d got %s score %s" % (i, d["action"], d["score"])
+        assert d["score"] < 20
+    again = lab.inspect(ip="203.0.113.5", path="/pricing", method="GET", headers=HUMAN_HEADERS)
+    assert again["action"] == "pass" and again["score"] == 0
+
+    pre = dict(HUMAN_HEADERS)
+    pre.pop("cookie", None)
+    pre["sec-fetch-mode"] = "cors"
+    pre["sec-fetch-site"] = "same-origin"
+    r = lab.inspect(ip="203.0.113.6", path="/api/v1/users", method="OPTIONS", headers=pre)
+    assert r["action"] == "pass"
+    assert not any(x["id"] == "session.noCookies" for x in r["reasons"])
+
+
+def test_sealed_credentials_verify_across_instances_with_same_secret():
+    a, _ = make()  # secret "py-test"
+    page = _page(a, "BOT-A", "/.env")
+    body = page["body"]
+    db_password = [l.split("=", 1)[1] for l in body.splitlines() if l.startswith("DB_PASSWORD=")][0]
+    assert "clh_" not in body
+
+    b = Labirinto(secret="py-test", now=lambda: 1700000000000.0)
+    hit = b.inspect(ip="203.0.113.40", path="/api/v1/db", method="GET",
+                    headers={"authorization": "Bearer " + db_password, **CURL})
+    assert any(x["id"] == "credential.reuse" for x in hit["reasons"])
+    assert hit["action"] == "block"
+
+    c = Labirinto(secret="another-deployment", now=lambda: 1700000000000.0)
+    miss = c.inspect(ip="203.0.113.41", path="/api/v1/db", method="GET",
+                     headers={"authorization": "Bearer " + db_password, **CURL})
+    assert not any(x["id"] == "credential.reuse" for x in miss["reasons"])
+
+
+def test_stream_credentials_are_sealed_but_do_not_flood_the_registry():
+    a, _ = make()
+    before = a.metrics()["issuedCredentials"]
+    page = _page(a, "BOT-A", "/export/users.csv")
+    gen = page["stream"]
+    next(gen)  # header
+    chunk = next(gen)
+    assert a.metrics()["issuedCredentials"] == before, "streams must not register secrets"
+    import re as _re
+    key = _re.search(r"ak_(?:live|test)_[A-Za-z0-9]{28}", chunk).group(0)
+
+    b = Labirinto(secret="py-test", now=lambda: 1700000000000.0)
+    hit = b.inspect(ip="203.0.113.42", path="/api/v1/me", method="GET",
+                    headers={"authorization": "Bearer " + key, **CURL})
+    assert hit["action"] == "block"
+    assert any(x["id"] == "credential.reuse" for x in hit["reasons"])
+
+
+def test_per_deployment_visual_identity_and_workspace():
+    a, _ = make()
+    b = Labirinto(secret="other-deployment", now=lambda: 1700000000000.0)
+    assert a.css != b.css
+    assert a.version != b.version
+    body_a = _page(a, "BOT-A", "/")["body"]
+    body_b = _page(b, "BOT-A", "/")["body"]
+    assert "Acme Workspace" not in body_a
+    assert "v4.12.3" not in body_a
+    assert ("v" + a.version) in body_a
+    assert ("v" + b.version) in body_b
+    ws_a = a.workspace_for("BOT-A")
+    assert ws_a in body_a
+    assert ws_a != b.workspace_for("BOT-A")
+    assert a.workspace_for("BOT-B") != ws_a

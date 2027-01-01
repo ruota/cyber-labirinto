@@ -104,6 +104,33 @@ export function randomSeed() {
   return Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
+const TAG_ALNUM = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+const TAG_UPPER = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const TAG_B64 = TAG_ALNUM + '+/';
+const TAG_ALPHABETS = [TAG_ALNUM, TAG_UPPER, TAG_B64];
+export const TAG_CHARS = { alnum: TAG_ALNUM, upper: TAG_UPPER, b64: TAG_B64 };
+const TAG_LEN = 8;
+
+// Keyed tag: deterministic for (secret, body), looks like random characters of
+// the requested alphabet. Used to seal fake credentials so any instance that
+// shares the deployment secret can verify them without shared state.
+export function keyedTag(secret, body, len = TAG_LEN, alphabet = TAG_ALNUM) {
+  const r = prng(secret + '\u0003tag\u0003' + body);
+  let out = '';
+  for (let i = 0; i < len; i++) out += alphabet[Math.floor(r() * alphabet.length)];
+  return out;
+}
+
+export function verifyTag(secret, candidate) {
+  if (typeof candidate !== 'string' || candidate.length < 12 || candidate.length > 160) return false;
+  const body = candidate.slice(0, -TAG_LEN);
+  const tag = candidate.slice(-TAG_LEN);
+  for (let i = 0; i < TAG_ALPHABETS.length; i++) {
+    if (keyedTag(secret, body, TAG_LEN, TAG_ALPHABETS[i]) === tag) return true;
+  }
+  return false;
+}
+
 // Cursors are opaque strings that embed the page number followed by a keyed
 // tag: `3.k3J9xQ2aBc`. Re-fetching the same cursor yields the same page.
 export function cursorPage(value) {

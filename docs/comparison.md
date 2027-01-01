@@ -27,8 +27,9 @@ page.**
    exponential backoff; shadow mode to tune on real traffic.
 3. **Honeytokens that ring twice.** Hidden trap links in your *real* pages
    (secret-derived namespace, varied markup) catch stealth bots; realistic
-   unmarked credentials in the fake `.env`/API are tracked in a bounded registry
-   and trigger an immediate block when reused against real endpoints.
+   unmarked credentials in the fake `.env`/API are sealed with a keyed tag and
+   trigger an immediate block when reused against real endpoints — even across
+   instances sharing the secret.
 4. **Resource discipline as a first-class feature.** One timer, token-bucket
    bandwidth, per-connection caps, bounded store, backpressure, fail-open.
 5. **Platform breadth with one rules file.** Node/Express/Fastify, Fetch

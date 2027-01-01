@@ -12,6 +12,7 @@ function mk(extra = {}) {
   return { engine, lab: engine.labyrinth };
 }
 const BOT = 'BOTBOTBOT001';
+const CURL_HEADERS = { 'user-agent': 'curl/8.5.0', accept: '*/*' };
 const ALLOWED_DOMAINS = new Set([...fakeData.domains, ...fakeData.consumerDomains].map((d) => d.toLowerCase()));
 
 test('same URL is stable (consistent refetch), different bot/cursor/secret is different, secret never leaks', () => {
@@ -236,7 +237,7 @@ test('feed keeps paging forever with stable next cursors', () => {
 });
 
 test('infinite streams are deterministic per seed and valid forever', () => {
-  const gen = makeGen('stream-seed');
+  const gen = makeGen('stream-seed', { secret: 'stream-secret' });
   const csv = STREAMS.usersCsv(gen);
   const first = csv.next().value;
   assert.match(first, /^id,email,name,plan,status,mrr,created_at,card_last4,api_key\n/);
@@ -250,12 +251,12 @@ test('infinite streams are deterministic per seed and valid forever', () => {
   }
   assert.ok(total > 50000);
 
-  const a = STREAMS.usersCsv(makeGen('same-seed'));
-  const b = STREAMS.usersCsv(makeGen('same-seed'));
+  const a = STREAMS.usersCsv(makeGen('same-seed', { secret: 'stream-secret' }));
+  const b = STREAMS.usersCsv(makeGen('same-seed', { secret: 'stream-secret' }));
   a.next();
   b.next();
   assert.equal(a.next().value, b.next().value, 'same seed → same stream');
-  const c = STREAMS.usersCsv(makeGen('other-seed'));
+  const c = STREAMS.usersCsv(makeGen('other-seed', { secret: 'stream-secret' }));
   c.next();
   assert.notEqual(a.next().value, c.next().value);
 
@@ -389,4 +390,44 @@ test('API pagination is endless with stable next cursors and coherent dates', ()
   const created = new Date(json.data[0].created_at + 'T00:00:00Z');
   assert.ok(created.getTime() <= today.getTime() + 86400000, 'dates must not be in the future');
   assert.ok(today.getTime() - created.getTime() < 5 * 365 * 86400000, 'dates must be recent, relative to today');
+});
+
+
+test('visual identity is derived from the deployment secret (not shared across deployments)', () => {
+  const a = mk({ secret: 'deployment-one' });
+  const b = mk({ secret: 'deployment-two' });
+  assert.notEqual(a.lab.css, b.lab.css, 'accent/CSS must differ between deployments');
+  const pageA = a.lab.respond({ botId: BOT, path: '/', method: 'GET' }).body;
+  const pageB = b.lab.respond({ botId: BOT, path: '/', method: 'GET' }).body;
+  assert.ok(!pageA.includes('Acme Workspace'), 'no constant workspace name');
+  assert.ok(!pageA.includes('v4.12.3'), 'no constant version string');
+  const verA = /v(\d+\.\d+\.\d+)/.exec(pageA)[1];
+  const verB = /v(\d+\.\d+\.\d+)/.exec(pageB)[1];
+  assert.notEqual(verA, verB);
+  const wsA = /class="who">([^<]+) · ops@/.exec(pageA)[1];
+  const wsB = /class="who">([^<]+) · ops@/.exec(pageB)[1];
+  assert.notEqual(wsA, wsB);
+  assert.equal(a.lab.respond({ botId: BOT, path: '/settings', method: 'GET' }).body.includes(wsA), true, 'workspace stable per bot');
+  assert.notEqual(a.lab.workspaceFor('OTHER-BOT'), wsA);
+});
+
+test('stream credentials are sealed (verifiable across instances) but never registered', () => {
+  const a = mk({ secret: 'shared-deployment-secret' });
+  const before = a.engine.metrics().issuedCredentials;
+  const streamPage = a.lab.respond({ botId: BOT, path: '/export/users.csv', method: 'GET' });
+  streamPage.stream.next(); // header
+  const chunk = streamPage.stream.next().value;
+  assert.equal(a.engine.metrics().issuedCredentials, before, 'streaming must not flood the registry');
+  const key = /ak_(?:live|test)_[A-Za-z0-9]{28}/.exec(chunk)[0];
+  assert.ok(key, 'stream rows carry API keys');
+  // another instance sharing the secret recognises the key without any registry sync
+  const b = new Engine({ secret: 'shared-deployment-secret' });
+  const hit = b.inspect({ ip: '203.0.113.33', path: '/api/v1/me', method: 'GET', headers: { ...CURL_HEADERS, authorization: 'Bearer ' + key } });
+  assert.ok(hit.reasons.some((r) => r.id === 'credential.reuse'));
+  assert.equal(hit.action, 'block');
+  // a deployment with a different secret does not flag it
+  const c = new Engine({ secret: 'other-deployment-secret' });
+  const miss = c.inspect({ ip: '203.0.113.34', path: '/api/v1/me', method: 'GET', headers: { ...CURL_HEADERS, authorization: 'Bearer ' + key } });
+  assert.ok(!miss.reasons.some((r) => r.id === 'credential.reuse'));
+  a.engine.close(); b.close(); c.close();
 });

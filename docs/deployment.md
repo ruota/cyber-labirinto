@@ -26,6 +26,10 @@ legitimate API traffic with `allow`/`ignorePaths`, then switch to `enforce`.
 - Set `secret` from an environment variable (same value on all instances). It
   keys page content, cursors, trap links, the trap namespace and the honeytoken
   registry: changing it changes all of them (and invalidates issued credentials).
+- Static assets: leave `protectPaths: null`; `.js/.css/images/fonts/...` and
+  `OPTIONS` are automatically excluded from behavioural scoring. If your app
+  serves API responses with static-looking extensions (e.g. `.json`), they are
+  *not* in the exclusion list and stay fully scored.
 - `identityCookie: true` is opt-in: a first-party `cl_sid` cookie makes the
   identity survive IP rotation for cookie-keeping clients. It is `HttpOnly;
   SameSite=Lax`, 24 h, and only set on pass/monitor responses.

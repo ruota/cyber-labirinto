@@ -106,6 +106,21 @@ test('tarpit pool caps concurrency and rejects overflow', async () => {
   assert.equal(r3.ended, true);
 });
 
+test('tight budget is shared fairly across connections (rotating cursor, no starvation)', async () => {
+  // 2000 B/s with 10 ms ticks = 20 bytes per tick: only one entry can be
+  // written per tick. All six connections must still receive data.
+  const pool = new TarpitPool({ bytesPerSecond: 2000, chunkSize: 100, tickMs: 10, maxDurationMs: 5000, maxBytesPerStream: 100000 });
+  const conns = Array.from({ length: 6 }, () => new MockRes());
+  for (const res of conns) assert.ok(pool.add({ res, generator: forever('a', 100) }));
+  await sleep(180);
+  pool.stop();
+  for (let i = 0; i < conns.length; i++) {
+    assert.ok(conns[i].body().length >= 20, `connection ${i} starved: ${conns[i].body().length} bytes`);
+  }
+  const total = conns.reduce((sum, r) => sum + r.body().length, 0);
+  assert.ok(total <= 2000 * 0.25 + 200, `budget respected, total=${total}`);
+});
+
 test('closing a connection cleans up the generator and stops the timer when idle', async () => {
   const pool = new TarpitPool({ bytesPerSecond: 10000, tickMs: 10, maxBytesPerStream: 100000 });
   let closed = false;

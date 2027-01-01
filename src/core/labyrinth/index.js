@@ -5,7 +5,8 @@
 // trap namespace is derived from the deployment secret.
 import { token, cursorPage } from '../hash.js';
 import { makeGen } from './data.js';
-import { honeypotSnippet, trapPath } from './html.js';
+import { honeypotSnippet, trapPath, buildCss, ACCENTS } from './html.js';
+import { prng } from '../hash.js';
 import { PAGES } from './pages.js';
 import { STREAMS } from './streams.js';
 
@@ -55,6 +56,16 @@ export class Labyrinth {
     this.secret = cfg.secret;
     this.prefix = cfg.trapPrefix;
     this.onSecret = typeof hooks.onSecret === 'function' ? hooks.onSecret : null;
+    // Per-deployment look: accent colour and version string come from the secret.
+    const vr = prng(this.secret + '|variant');
+    const pair = ACCENTS[Math.floor(vr() * ACCENTS.length)];
+    this.css = buildCss(pair[0], pair[1]);
+    this.version = `${Math.floor(vr() * 8) + 2}.${Math.floor(vr() * 20)}.${Math.floor(vr() * 40)}`;
+  }
+
+  workspaceFor(botId) {
+    if (this.cfg.labyrinth && this.cfg.labyrinth.workspace) return this.cfg.labyrinth.workspace;
+    return makeGen(this.secret + '|ws|' + botId).brand() + ' HQ';
   }
 
   brandFor(botId) {
@@ -88,7 +99,7 @@ export class Labyrinth {
     const n = cursorPage(rawCursor);
     const cursorKey = rawCursor || 'root';
     const seed = `${this.secret}|${botId}|${p}|${cursorKey}`;
-    const gen = makeGen(seed, { onSecret: this.onSecret });
+    const gen = makeGen(seed, { onSecret: this.onSecret, secret: this.secret });
     const brand = this.brandFor(botId);
     const domain = this.domainFor(botId);
     const secret = this.secret;
@@ -98,6 +109,9 @@ export class Labyrinth {
       botId,
       brand,
       domain,
+      workspace: this.workspaceFor(botId),
+      css: this.css,
+      version: this.version,
       secret,
       prefix,
       path: p,
@@ -124,11 +138,15 @@ export class Labyrinth {
 
     if (out.stream) {
       const factory = STREAMS[out.stream] || STREAMS.usersCsv;
+      // Streams are generated with a fresh generator that does NOT register
+      // secrets: one 2 MB export would otherwise flood the honeytoken cache.
+      // The values are still sealed, so reuse is detected statelessly.
+      const streamGen = makeGen(seed, { secret: this.secret });
       return {
         kind: route.kind,
         status: 200,
         contentType: out.contentType || 'application/octet-stream',
-        stream: factory(gen, ctx),
+        stream: factory(streamGen, ctx),
         delayMs: 0,
       };
     }

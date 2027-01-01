@@ -11,7 +11,7 @@ adapter, git. No runtime dependencies.
 git clone https://github.com/cyber-labirinto/cyber-labirinto.git
 cd cyber-labirinto
 npm install                 # devDependencies only (express, fastify for tests)
-npm test                    # 85 tests (node:test; Express/Fastify/Bun/Deno parts skip if missing)
+npm test                    # 92 tests (node:test; Express/Fastify/Bun/Deno parts skip if missing)
 npm run lint                # JS/TS/JSON/SH/PY syntax + rules sync
 npm run test:coverage       # coverage of src/ (CI gate: 90/75/85)
 npm run check:integrations  # nginx -t, luajit, TypeScript examples (if installed)
@@ -19,7 +19,7 @@ npm run bench               # micro-benchmarks
 npm run demo                # demo SaaS on :8099
 
 pip install pytest fastapi starlette flask django lupa
-PYTHONPATH=python pytest python/tests -q   # 26 tests incl. real frameworks + Lua script
+PYTHONPATH=python pytest python/tests -q   # 30 tests incl. real frameworks + Lua script
 ```
 
 CI runs all of the above across Node 18/20/22/24, Python 3.9/3.12, Bun, Deno,
@@ -51,9 +51,13 @@ of the README for the exact matrix and for what is *not* covered end-to-end.
 3. **Keyed PRNG for anything client-visible.** Page data, cursors, sitemap/RSS
    tokens, trap links, brands and credentials derive from the deployment secret
    via `token()` / `makeGen(secret|botId|path|cursor)`: unpredictable from
-   outside, stable on refetch and coherent across pagination. Never expose the
-   secret or botId in output, never use a public/counter seed. Fresh entropy
-   (`randomId`/`randomSeed`) is only for secrets, cookies and timing jitter.
+   outside, stable on refetch and coherent across pagination. Sealed credentials
+   carry an 8-char keyed tag (`keyedTag`/`verifyTag`) so reuse is verifiable
+   across instances without shared state; streams must not register secrets.
+   Never expose the secret or botId in output, never use a public/counter seed.
+   Fresh entropy (`randomId`/`randomSeed`) is only for secrets, cookies and
+   timing jitter. Human-safety: static subresources and `OPTIONS` must not feed
+   velocity/timing/404 signals.
 4. **Fake data only.** Emails use fictional/consumer domains from
    `rules/fake_data.json` (no email is ever sent); IPs use RFC 5737 ranges
    (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`); no real people or valid

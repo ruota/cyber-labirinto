@@ -7,8 +7,8 @@ import time
 from collections import OrderedDict
 from urllib.parse import unquote
 
-from .hash import token
-from .labyrinth import RULES, cursor_page, extract_cursor, render, stream_chunks
+from .hash import token, verify_tag
+from .labyrinth import RULES, ACCENTS, FakeGen, build_css, cursor_page, extract_cursor, render, stream_chunks
 
 VERSION = "0.1.0"
 
@@ -18,6 +18,7 @@ GOOD_BOT_STRONG_PATH = 30
 CAND_RE = re.compile(r"[A-Za-z0-9_\-+/=.~]{12,160}")
 SECRET_TTL_MS = 86400000
 SECRET_MAX = 100000
+STATIC_RE = re.compile(r"\.(?:js|mjs|css|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|eot|otf|mp4|webm|mp3|ogg|wav|pdf|wasm|zip|gz|br)$", re.I)
 
 
 def _fnv1a(s):
@@ -35,7 +36,8 @@ class Detector:
         self.good_bots = re.compile(RULES["goodBots"])
         self.w = RULES["weights"]
 
-    def inspect(self, path, query, headers, ua, rec, trap_prefix, allow_verified_bots, verify_bot):
+    def inspect(self, path, query, headers, ua, rec, trap_prefix, allow_verified_bots, verify_bot,
+                subresource=False, preflight=False):
         w = self.w
         reasons = []
         delta = 0
@@ -109,7 +111,7 @@ class Detector:
                 if not h.get("accept-encoding"):
                     add("header.noAcceptEncoding", w["browserNoAcceptEncoding"])
 
-        if not h.get("cookie"):
+        if not h.get("cookie") and not subresource and not preflight:
             add("session.noCookies", w["noCookies"])
 
         vel = w["velocity"]
@@ -157,6 +159,10 @@ class Labirinto:
         self.block_mode = block_mode
         self.secret = secret or os.urandom(16).hex()
         self.trap_prefix = trap_prefix or ("/_" + token(self.secret, "trapPrefix")[:5] + "/")
+        vr = FakeGen(self.secret + "|variant")
+        pair = vr.pick(ACCENTS)
+        self.css = build_css(pair[0], pair[1])
+        self.version = "{}.{}.{}".format(vr.int(2, 9), vr.int(0, 19), vr.int(0, 39))
         self.tarpit = {
             "max_bytes_per_stream": 2000,
             "max_duration_s": 600,
@@ -249,14 +255,21 @@ class Labirinto:
         for seg in (path or "").split("/"):
             push(seg)
         now = self._now()
+        has_registry = len(self._secrets) > 0
         for i, cand in enumerate(candidates):
             if i >= 40:
                 break
-            exp = self._secrets.get(token(self.secret, "cred", cand))
-            if exp is not None:
-                if exp > now:
-                    return True
-                del self._secrets[token(self.secret, "cred", cand)]
+            if has_registry:
+                key = token(self.secret, "cred", cand)
+                exp = self._secrets.get(key)
+                if exp is not None:
+                    if exp > now:
+                        return True
+                    del self._secrets[key]
+            # Stateless: sealed credentials are verifiable by any instance
+            # sharing the deployment secret.
+            if verify_tag(self.secret, cand):
+                return True
         return False
 
     def brand_for(self, bot_id):
@@ -266,6 +279,9 @@ class Labirinto:
                 self._brands.clear()
             self._brands[bot_id] = FakeGen(self.secret + "|brand|" + bot_id).brand()
         return self._brands[bot_id]
+
+    def workspace_for(self, bot_id):
+        return FakeGen(self.secret + "|ws|" + bot_id).brand() + " HQ"
 
     def domain_for(self, bot_id):
         b = re.sub(r"[^a-z0-9]", "", self.brand_for(bot_id).lower())
@@ -324,16 +340,19 @@ class Labirinto:
         rec["requests"] += 1
         rec["total"] += 1
         rec["lastSeen"] = now
-        vel = RULES["weights"]["velocity"]
-        if now - rec["window"]["start"] > vel["windowMs"]:
-            rec["window"] = {"start": now, "count": 0}
-        rec["window"]["count"] += 1
-        rec["times"].append(now)
-        if len(rec["times"]) > 12:
-            rec["times"].pop(0)
-        rec["paths"].append(_fnv1a(info["path"]))
-        if len(rec["paths"]) > 20:
-            rec["paths"].pop(0)
+        is_static = info["method"] in ("GET", "HEAD") and bool(STATIC_RE.search(info["path"]))
+        preflight = info["method"] == "OPTIONS"
+        if not is_static:
+            vel = RULES["weights"]["velocity"]
+            if now - rec["window"]["start"] > vel["windowMs"]:
+                rec["window"] = {"start": now, "count": 0}
+            rec["window"]["count"] += 1
+            rec["times"].append(now)
+            if len(rec["times"]) > 12:
+                rec["times"].pop(0)
+            rec["paths"].append(_fnv1a(info["path"]))
+            if len(rec["paths"]) > 20:
+                rec["paths"].pop(0)
 
         if rec["blockedUntil"] > now:
             self.counters["block"] += 1
@@ -346,7 +365,8 @@ class Labirinto:
             res = {"delta": w, "reasons": [{"id": "credential.reuse", "weight": w}], "hard": True}
         else:
             res = self.detector.inspect(info["path"], info["query"], headers_l, ua, rec,
-                                        self.trap_prefix, self.allow_verified_bots, self.verify_bot)
+                                        self.trap_prefix, self.allow_verified_bots, self.verify_bot,
+                                        subresource=is_static, preflight=preflight)
         if res["hard"]:
             self.counters["honeytokens"] += 1
         if any(r["id"].startswith("path.") and r["weight"] >= 30 for r in res["reasons"]):
@@ -422,10 +442,13 @@ class Labirinto:
                       domain=self.domain_for(bot_id), seed=seed, state=rec.setdefault("maze", {}),
                       on_secret=self.register_secret, prefix=self.trap_prefix,
                       snippet=self.snippet(bot_id, info["path"]), n=n, next_cursor=next_cursor,
-                      meta_seed="{}|{}|meta".format(self.secret, bot_id))
+                      meta_seed="{}|{}|meta".format(self.secret, bot_id), secret=self.secret,
+                      css=self.css, version=self.version, workspace=self.workspace_for(bot_id))
         kind = page.pop("stream_kind", None)
         if kind:
-            page["stream"] = stream_chunks(kind, seed=seed, on_secret=self.register_secret)
+            # No registration for streams (would flood the registry); values are
+            # still sealed and verified statelessly.
+            page["stream"] = stream_chunks(kind, seed=seed, secret=self.secret)
         lo, hi = self.tarpit.get("page_delay_ms", (120, 650))
         if hi <= 0:
             page["delay_ms"] = 0
@@ -447,8 +470,10 @@ class Labirinto:
             out["page"] = self._render_page(bot_id, info, rec)
         return out
 
-    def record_response(self, bot_id, status):
+    def record_response(self, bot_id, status, path=""):
         if status not in (404, 401):
+            return
+        if path and STATIC_RE.search(path):
             return
         rec = self._get(bot_id, self._now())
         if rec is not None:

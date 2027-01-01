@@ -129,8 +129,9 @@ export class Detector {
       }
     }
 
-    // 6. Cookies: real browsers carry them on navigations.
-    if (!h.cookie) add('session.noCookies', w.noCookies);
+    // 6. Cookies: real browsers carry them on navigations/API calls, but not
+    //    necessarily on static subresources or CORS preflights.
+    if (!h.cookie && !info.subresource && !info.preflight) add('session.noCookies', w.noCookies);
 
     // 7. Rolling behaviour (signals collected by the engine in `rec`).
     if (rec.window && rec.window.count > w.velocity.free) {

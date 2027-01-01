@@ -127,7 +127,11 @@ export function createFetchLabirinto(userConfig = {}) {
 
   // Inject the honeypot into HTML responses when enabled and small enough.
   async function wrap(response, decision) {
-    if (!decision || !response || !response.ok) return response;
+    if (!decision || !response) return response;
+    if (decision.action === 'pass' || decision.action === 'monitor') {
+      try { engine.recordResponse(decision.botId, response.status, decision.info ? decision.info.path : ''); } catch { /* ignore */ }
+    }
+    if (!response.ok) return response;
     const cookie = decision.issueSid
       ? `${cfg.identityCookieName}=${decision.issueSid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`
       : null;

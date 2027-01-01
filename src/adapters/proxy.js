@@ -43,7 +43,7 @@ export function createProxyServer({ upstream, host = '127.0.0.1', port = 0, ...l
       if (decision.inject && cfg.injectHoneypots && info.method !== 'HEAD') {
         try { attachHoneypotInjector(res, engine.snippetFor(decision.botId, info.path), cfg.injectMaxBytes); } catch { /* ignore */ }
       }
-      res.on('finish', () => engine.recordResponse(decision.botId, res.statusCode));
+      res.on('finish', () => engine.recordResponse(decision.botId, res.statusCode, info.path));
       proxyPass(req, res, up, info, decision);
       return;
     }

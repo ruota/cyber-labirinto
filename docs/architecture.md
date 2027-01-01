@@ -68,6 +68,10 @@ entries and one `setInterval(tickMs)`. Each tick:
    `false`), resumes on `drain`, removes on `close`, and finishes at `maxBytes`
    or deadline.
 
+The walk uses a snapshot of the entries and a rotating cursor: when the budget
+only allows a few writes per tick, the next tick resumes where the previous one
+stopped, so no connection is starved (round-robin fairness).
+
 Memory per connection is one chunk string (≤ chunk size) plus the entry object.
 The timer is `unref()`'d and stops itself when no entries remain.
 
@@ -95,6 +99,8 @@ The current design keys the PRNG with `(secret, opaque botId, URL, cursor)`:
   advance monotonically across requests.
 - **Unlinkable**: different bots, different cursors and different deployments
   produce unrelated content; `secret` and `botId` never appear in output.
+- **Per-deployment look**: accent colour, version string and workspace name are
+  derived from the secret, so two installations do not share a visual identity.
 
 The PRNG (sfc32 seeded via `cyrb53`) is not a cryptographic cipher; it is used
 for deception, not secrecy of data. An attacker who does not know the secret
@@ -108,13 +114,17 @@ the Ray ID on the check page, and `Set-Cookie` values issued for `identityCookie
 ### Honeytoken registry
 
 Issued credentials (`ak_live_…`, `sk_live_…`, `AKIA…`, 40-char AWS secrets, DB and
-SMTP passwords, JWT secrets, webhook secrets) carry no marker. Each value is
-hashed with the secret and stored in a bounded LRU (`Engine.secretStore`, 100k
-entries, 24 h TTL). On every inspected request the engine extracts candidate
-tokens from Authorization, X-Api-Key, cookies, query values and path segments
-and looks them up: any hit is `credential.reuse` (weight 150 → immediate block).
-Legacy `clh_` prefixed strings are still matched by the detector for operators
-who use that convention.
+SMTP passwords, JWT secrets, webhook secrets) carry no marker. They are **sealed**
+with an 8-char keyed tag appended to the random body (`keyedTag`/`verifyTag`,
+JS and Python): the value looks like uniform random characters of the right
+alphabet, and any instance that shares the deployment secret can verify it
+without shared state. On every inspected request the engine extracts candidate
+tokens from Authorization, X-Api-Key, cookies, query values and path segments:
+a registry hit (bounded LRU, 100k, 24 h TTL — fast path only) or a valid seal
+is `credential.reuse` (weight 150 → immediate block). Streams do not register
+secrets (a 2 MB export would flood the cache); their sealed keys still verify
+statelessly. Legacy `clh_` prefixed strings are still matched for operators who
+use that convention.
 
 ### Trap namespace and markup
 
@@ -132,3 +142,7 @@ deterministically per bot/page and has no HTML comment or class signature.
 - Store cap evicts LRU records; arrays inside records are bounded (12 times, 20
   paths); page bodies are capped by construction; streams are capped by bytes
   and duration; concurrent tarpits are capped and overflow gets `503`.
+- Static subresources and `OPTIONS` preflights are excluded from velocity,
+  timing, path-diversity and 404-ratio counters, so real browsers (even behind
+  NAT, with dozens of assets per page) do not accumulate score. Probe and
+  honeytoken checks still run on every path.

@@ -26,7 +26,7 @@ export function createFastifyLabirinto(userConfig = {}) {
         if (decision.inject && cfg.injectHoneypots && info.method !== 'HEAD') {
           try { attachHoneypotInjector(reply.raw, engine.snippetFor(decision.botId, info.path), cfg.injectMaxBytes); } catch { /* ignore */ }
         }
-        reply.raw.on('finish', () => engine.recordResponse(decision.botId, reply.raw.statusCode));
+        reply.raw.on('finish', () => engine.recordResponse(decision.botId, reply.raw.statusCode, info.path));
         return done();
       }
       reply.hijack();

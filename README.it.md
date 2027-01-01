@@ -6,7 +6,7 @@
   <a href="https://github.com/cyber-labirinto/cyber-labirinto/actions/workflows/ci.yml"><img src="https://github.com/cyber-labirinto/cyber-labirinto/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-success.svg" alt="zero dipendenze">
-  <img src="https://img.shields.io/badge/tests-111%20passing-brightgreen.svg" alt="test">
+  <img src="https://img.shields.io/badge/tests-122%20passing-brightgreen.svg" alt="test">
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PR-welcome-purple.svg" alt="PR welcome"></a>
 </p>
 
@@ -61,17 +61,26 @@ diversa: **la trappola è un prodotto credibile, non un muro.**
   realistici.
 - **Honeytoken senza marker rivelatori** — credenziali realistiche
   (`sk_live_…`, `AKIA…`, segreti AWS da 40 caratteri, password DB/JWT/SMTP,
-  chiavi API `ak_live_…`) registrate in un registro interno limitato: se il bot
-  ne *usa* una in qualsiasi punto della richiesta, viene bloccato subito. I link
+  chiavi API `ak_live_…`) **sigillate con un tag keyed**: qualsiasi istanza che
+  condivida il secret del deployment riconosce una credenziale riusata senza
+  stato condiviso (il registro limitato resta solo come fast path; gli stream
+  non registrano nulla, così un export da 2 MB non lo inonda). Riuso in qualsiasi
+  punto della richiesta → blocco immediato. I link
   trappola invisibili vivono sotto un **namespace derivato dal secret**
   (`/_xxxxx/t/<id>`), con markup che varia per bot/pagina e nessun commento
   firma. I vecchi token `clh_` restano rilevati se li usi tu.
 - **Poca CPU per design** — regex senza backtracking catastrofico, **un solo
   `setInterval`** per tutte le connessioni intrappolate, generatori tirati
   pigramente, pagine limitate a pochi KB, finestre `Set`/array limitate.
-- **Risorse limitate** — budget globale di byte/secondo, tetti per connessione
-  (byte e durata), massimo di tarpit concorrenti, store LRU+TTL con tetto rigido
+- **Risorse limitate** — budget globale di byte/secondo condiviso equamente
+  (cursore round-robin rotante, niente starvation), tetti per connessione (byte
+  e durata), massimo di tarpit concorrenti, store LRU+TTL con tetto rigido
   (50k record), coda webhook limitata. Rispetta la backpressure (`drain`).
+- **Sicuro per gli umani veri** — le subresource statiche (`.js`, `.css`,
+  immagini, font, …) e i preflight CORS `OPTIONS` non alimentano velocity,
+  timing, path-diversity né il segnale cookie mancante, e il rapporto 404
+  ignora gli asset: una pagina con 50 asset — anche dietro NAT — resta a
+  punteggio 0. Probe e honeytoken su qualsiasi path restano rilevati.
 - **Escalation, non ban istantaneo** — `pass → monitor → tarpit → block` con
   punteggio che decade nel tempo e durate di blocco esponenziali. Buoni bot
   dichiarati (Googlebot, Bingbot, uptime monitor) ammessi, con hook `verifyBot`.
@@ -251,10 +260,10 @@ La durata del blocco raddoppia a ogni recidiva fino a `blockMaxMs` (24 h).
 | Crawler AI: GPTBot, ClaudeBot, CCBot, Bytespider, PerplexityBot, Amazonbot, Applebot-Extended, Meta-ExternalAgent, … | 25 |
 | UA browser senza `Accept-Language` / `Sec-Fetch-*` / `Accept-Encoding` o con `Accept: */*` | 6–10 ciascuno |
 | UA mancante | 12 |
-| Nessun cookie su navigazione | 5 |
-| Velocità oltre 10 req/10 s | +4 per extra, max 40 |
+| Nessun cookie su navigazione/API (non su subresource statiche o preflight `OPTIONS`) | 5 |
+| Velocità oltre 10 req/10 s (solo richieste non statiche) | +4 per extra, max 40 |
 | Intervalli robotici (CV < 0.18 su ≥ 6 richieste) | 12 |
-| Rapporto 404 > 50% dopo 5 richieste | 15 |
+| Rapporto 404 > 50% dopo 5 richieste (asset ignorati) | 15 |
 | Varietà path > 15 path distinti nelle ultime 20 | 10 |
 | Finto "good bot" (dice Googlebot ma prova path sensibili, o `verifyBot` dice no) | 40 |
 
@@ -377,7 +386,7 @@ Le voci marcate *locale* sono state eseguite anche nella sandbox di sviluppo.
 
 | Area | Come è testata | Dove |
 |---|---|---|
-| Core JS (detector, scoring con decadimento, policy, store, labirinto, determinismo PRNG con chiave, coerenza, registro honeytoken, prefisso trappola derivato, sincronia regole) | 85 test Node (`node --test`) | Node 18 / 20 / 22 / 24 (CI) |
+| Core JS (detector, scoring con decadimento, policy, store, labirinto, determinismo PRNG con chiave, coerenza, honeytoken sigillati cross-istanza, prefisso trappola derivato, sicurezza burst asset/NAT, variante per deployment, sincronia regole) | 92 test Node (`node --test`) | Node 18 / 20 / 22 / 24 (CI) |
 | Adapter Node: `http` raw, middleware Connect/Express, iniezione honeypot (`writeHead`, gzip, oversize, chunked), 429, blackhole, blockMode tarpit, 40 stream concorrenti limitati, metriche | server HTTP locali reali | matrice Node |
 | **Express 5** e **Fastify 5** | framework reali, richieste reali su localhost | matrice Node |
 | Adapter Fetch | test con `Request`/`Response`/`ReadableStream` di Node, poi **server reali Bun 1.x e Deno 2.x** (`test-fixtures/*-server.ts`) | job Bun + Deno |
@@ -386,7 +395,7 @@ Le voci marcate *locale* sono state eseguite anche nella sandbox di sviluppo.
 | Reporter: ordine JSONL, batch webhook, firma HMAC-SHA256, retry dopo 500, drop coda, endpoint irraggiungibile | server HTTP locale | matrice Node |
 | Contratto Dockerfile: il set di COPY basta a eseguire il proxy | directory temporanea + CLI | matrice Node + locale |
 | Immagine Docker | `docker build` reale + container + health/umano/bot | job CI `docker` |
-| Core Python + middleware ASGI/WSGI (iniezione honeypot su entrambi, stream, blackhole, block mode tarpit) | 26 test pytest | Python 3.9 / 3.12 (CI) |
+| Core Python + middleware ASGI/WSGI (iniezione honeypot su entrambi, stream, blackhole, block mode tarpit, credenziali sigillate, sicurezza burst asset) | 30 test pytest | Python 3.9 / 3.12 (CI) |
 | Python con **FastAPI, Starlette, Flask, Django reali** (ASGI + WSGI) | app reali chiamate via entry point ASGI/WSGI | matrice Python |
 | Script Lua OpenResty | test funzionali su runtime Lua embedded con `ngx` simulato (scoring, tarpit, honeytoken, AI crawler, blocco shared-dict + scadenza) + `luajit -bl` | matrice Python (lupa) + job `integrations` |
 | Config Nginx di esempio | `nginx -t` con wrapper temporaneo | job CI `integrations` |
@@ -395,7 +404,7 @@ Le voci marcate *locale* sono state eseguite anche nella sandbox di sviluppo.
 | Lint | sintassi JS/TS, JSON, shell (`bash -n`), AST Python, sincronia regole | ogni job Node |
 
 Copertura di `src/` (Node 24, `--experimental-test-coverage`, file generati esclusi):
-**95,6% righe, 84,4% branch, 89,6% funzioni**; la CI fallisce sotto 90 / 75 / 85.
+**95,8% righe, 84,3% branch, 89,7% funzioni**; la CI fallisce sotto 90 / 75 / 85.
 
 **Non coperto end-to-end (detto onestamente):**
 - Runtime Cloudflare Workers: l'esempio Worker è solo colla sottile sopra
@@ -407,13 +416,13 @@ Copertura di `src/` (Node 24, `--experimental-test-coverage`, file generati escl
   e i micro-benchmark.
 
 ```bash
-npm test                  # 85 test (Node 18+)
+npm test                  # 92 test (Node 18+)
 npm run test:coverage     # report copertura per src/
 npm run lint              # sintassi JS/TS/JSON/SH/PY + sincronia regole
 npm run check:integrations # nginx -t, luajit, esempi TS
 npm run bench             # micro-benchmark
 npm run demo              # finto SaaS demo su :8099
-npm run test:python       # 26 test (pip install pytest fastapi starlette flask django lupa)
+npm run test:python       # 30 test (pip install pytest fastapi starlette flask django lupa)
 node scripts/build-rules.mjs  # rigenera copie JS/Python delle regole
 ```
 

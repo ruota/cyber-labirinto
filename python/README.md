@@ -39,7 +39,7 @@ def pricing():
 ASGI features: honeypot injection into small HTML responses, paced endless
 streams (`/export/users.csv`, `/api/v1/export`) with disconnect detection,
 fake JSON APIs with endless pagination, fake `.env`/`.git`/WordPress decoys,
-realistic honeytoken credentials tracked in a bounded registry, shadow mode, events, bounded LRU+TTL store, secret-derived trap namespace.
+realistic honeytoken credentials sealed with a keyed tag (verifiable across instances sharing the secret) plus a bounded registry fast path, shadow mode, events, bounded LRU+TTL store, secret-derived trap namespace, per-deployment CSS/version/workspace, static-asset-safe scoring.
 
 ## Flask / Django (WSGI)
 
@@ -89,7 +89,8 @@ probes (30–50) · AI crawlers such as GPTBot/ClaudeBot/CCBot/Bytespider (25) �
 automation UAs (18–45) · browser/header contradictions (6–10) · missing UA (12)
 · missing cookies (5) · velocity, robotic timing, 404 ratio, path diversity.
 Scores decay with the preset half-life; thresholds escalate
-`pass → monitor → tarpit → block` with exponential block durations.
+`pass → monitor → tarpit → block` with exponential block durations. Static
+subresources and `OPTIONS` preflights do not feed velocity/cookie/404 signals.
 
 Pages and streams are derived from a PRNG keyed by (secret, bot id, URL, cursor):
 unpredictable from outside, stable on refetch, coherent pagination, dates
@@ -103,7 +104,7 @@ keeps `/__cl/` as its default prefix (override with `init({ trap_prefix = ... })
 
 ```bash
 pip install pytest fastapi starlette flask django lupa
-PYTHONPATH=python pytest python/tests -q   # 26 tests: core, ASGI/WSGI, real frameworks, Lua script
+PYTHONPATH=python pytest python/tests -q   # 30 tests: core, ASGI/WSGI, real frameworks, Lua script
 ```
 
 ## More

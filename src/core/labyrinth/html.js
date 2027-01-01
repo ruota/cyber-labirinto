@@ -1,8 +1,8 @@
 import { token, prng } from '../hash.js';
 
-const CSS = [
+const CSS_TEMPLATE = [
   'body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#f4f6f9;color:#1f2933}',
-  'a{color:#2563eb;text-decoration:none}a:hover{text-decoration:underline}',
+  'a{color:__ACCENT__;text-decoration:none}a:hover{text-decoration:underline}',
   'header{display:flex;align-items:center;gap:22px;background:#0f172a;color:#e2e8f0;padding:0 22px;height:52px}',
   '.logo{font-weight:700;font-size:16px;color:#fff;letter-spacing:.2px}',
   'nav{display:flex;gap:16px;flex:1}nav a{color:#cbd5e1;font-size:13px}',
@@ -17,10 +17,10 @@ const CSS = [
   'table{width:100%;border-collapse:collapse;background:#fff;font-size:13px}',
   'th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #eef1f4}',
   'th{color:#52606d;font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.3px}',
-  '.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#e6efff;color:#1d4ed8}',
+  '.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;background:#eef2ff;color:__ACCENT_DARK__}',
   '.ok{background:#e3f9e5;color:#1f7a3f}.warn{background:#fff4e0;color:#9a5b00}.bad{background:#ffe3e3;color:#b42318}',
   'input,button{font:inherit;padding:7px 10px;border:1px solid #cbd2d9;border-radius:6px;background:#fff}',
-  'button{background:#2563eb;border-color:#2563eb;color:#fff;cursor:pointer}',
+  'button{background:__ACCENT__;border-color:__ACCENT__;color:#fff;cursor:pointer}',
   'form{display:flex;gap:8px;flex-wrap:wrap;align-items:center}',
   '.pager{display:flex;justify-content:space-between;margin-top:12px;font-size:13px}',
   'pre{background:#0f172a;color:#d7e0ea;padding:14px;border-radius:8px;overflow:auto;font-size:12px;line-height:1.5}',
@@ -31,6 +31,21 @@ const CSS = [
   '.login{max-width:380px;margin:60px auto}.login .card{padding:24px}',
   '.login input{width:100%;box-sizing:border-box;margin-bottom:10px}.login button{width:100%}',
 ].join('\n');
+
+// Visual identity is derived from the deployment secret so that two
+// installations of Cyber Labirinto do not share the same look.
+const ACCENTS = [
+  ['#2563eb', '#1d4ed8'], ['#0f766e', '#115e59'], ['#7c3aed', '#6d28d9'],
+  ['#c2410c', '#9a3412'], ['#be123c', '#9f1239'], ['#047857', '#065f46'],
+  ['#b45309', '#92400e'], ['#0369a1', '#075985'], ['#4338ca', '#3730a3'],
+  ['#a21caf', '#86198f'],
+];
+
+export function buildCss(accent, accentDark) {
+  return CSS_TEMPLATE.replace(/__ACCENT_DARK__/g, accentDark).replace(/__ACCENT__/g, accent);
+}
+
+export { ACCENTS };
 
 export function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -74,17 +89,20 @@ const NAV_PATHS = [
 export function layout(ctx, title, content, opts = {}) {
   const { brand, botId, secret, prefix } = ctx;
   const domain = ctx.domain || 'example.invalid';
+  const css = ctx.css || buildCss('#2563eb', '#1d4ed8');
+  const version = ctx.version || '4.12.3';
+  const workspace = ctx.workspace || 'Workspace';
   const nav = NAV_PATHS.map(([href, label]) => `<a href="${href}">${esc(label)}</a>`).join('');
   const refresh = opts.refreshSec ? `<meta http-equiv="refresh" content="${opts.refreshSec}">` : '';
   return (
     `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="csrf-token" content="${ctx.gen.csrf()}"><title>${esc(title)} · ${esc(brand)}</title>` +
-    `${refresh}<style>${CSS}</style></head><body>` +
+    `${refresh}<style>${css}</style></head><body>` +
     `<header><div class="logo">${esc(brand)}</div><nav>${nav}</nav>` +
-    `<div class="who">Acme Workspace · ops@${esc(domain)}</div></header>` +
+    `<div class="who">${esc(workspace)} · ops@${esc(domain)}</div></header>` +
     `<main>${content}</main>` +
-    `<footer>© ${new Date().getUTCFullYear()} ${esc(brand)}, Inc. · v4.12.3 · <a href="/status">System status</a> · ` +
+    `<footer>© ${new Date().getUTCFullYear()} ${esc(brand)}, Inc. · v${esc(version)} · <a href="/status">System status</a> · ` +
     `<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · ` +
     `<a href="/api-docs">API docs</a></footer>` +
     `${honeypotSnippet(secret, botId, prefix, ctx.path)}</body></html>`

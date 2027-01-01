@@ -50,6 +50,7 @@ properties you should keep enabled.
 | Fake data only | emails use fictional or consumer domains (no email is ever sent), IPs use RFC 5737 ranges, card numbers are fake (`4242…`), credentials are synthetic and never valid |
 | No outbound amplification | the tarpit never sends more than the configured budget; webhooks are bounded and signed |
 | No hidden persistence | nothing is written except optional `logFile`; records expire after `ttlMs` |
+| Human-safe defaults | static subresources and `OPTIONS` preflights do not feed velocity/timing/404/no-cookie signals; probes still detected |
 | Humans can be excluded | `allow`, `ignorePaths`, `protectPaths`, `mode: 'monitor'`, `allowVerifiedBots` |
 
 ## Privacy
@@ -76,7 +77,9 @@ is secret-derived.
 Known remaining tells (honest list): a bot that already knows this
 implementation can still look for the *shape* of the hidden anchor, for polls
 that never complete, for synthetic names/companies, or simply avoid invisible
-links and stay under thresholds. Fresh per-request randomness was deliberately
+links and stay under thresholds. The template *structure* is still shared
+between deployments (only accent colour, version, workspace, brands and domains
+vary); per-deployment content packs are the next step. Fresh per-request randomness was deliberately
 removed because it was a stronger tell than determinism. `identityCookie: true`
 adds a first-party cookie so IP rotation with a shared cookie jar does not reset
 the score; it is opt-in for privacy reasons and sets `HttpOnly; SameSite=Lax`.
@@ -91,11 +94,17 @@ the score; it is opt-in for privacy reasons and sets `HttpOnly; SameSite=Lax`.
 - The trap namespace is derived from the deployment secret by default
   (`/_xxxxx/`), configurable via `trapPrefix`. Any request under it is a bot
   signal (weight 80).
-- Credentials issued by the maze are realistic and **unmarked**; reuse is
-  detected through the bounded registry (`credential.reuse`, weight 150 →
-  immediate block) wherever a token appears: Authorization, X-Api-Key, cookies,
-  query values, path segments. Legacy `clh_` tokens are also matched by the
-  detector; keep `clh_` reserved if you use that convention yourself.
+- Credentials issued by the maze are realistic and **unmarked**; they are sealed
+  with an 8-char keyed tag, so reuse is detected by any instance sharing the
+  secret without shared state (the bounded registry is only a fast path; streams
+  never register). Wherever a token appears — Authorization, X-Api-Key, cookies,
+  query values, path segments — it is `credential.reuse`, weight 150 → immediate
+  block. Legacy `clh_` tokens are also matched by the detector; keep `clh_`
+  reserved if you use that convention yourself.
+- Static subresources and `OPTIONS` preflights are not counted as bot behaviour
+  (they are still inspected for probes/honeytokens). This is what keeps a normal
+  browser loading dozens of assets — or several humans behind one NAT — at
+  score 0.
 
 ## Reporting a vulnerability
 
