@@ -1,0 +1,404 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="Cyber Labirinto" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/cyber-labirinto/cyber-labirinto/actions/workflows/ci.yml"><img src="https://github.com/cyber-labirinto/cyber-labirinto/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg" alt="Node >= 18"></a>
+  <a href="python/pyproject.toml"><img src="https://img.shields.io/badge/python-%3E%3D3.9-blue.svg" alt="Python >= 3.9"></a>
+  <img src="https://img.shields.io/badge/runtime%20dependencies-0-success.svg" alt="zero dependencies">
+  <img src="https://img.shields.io/badge/tests-79%20passing-brightgreen.svg" alt="tests">
+  <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-purple.svg" alt="PRs welcome"></a>
+</p>
+
+**English** · [Italiano](README.it.md)
+
+> **Don't block the bots. Waste their time.**
+>
+> Cyber Labirinto is an anti-bot deception layer for SaaS: suspicious agents are
+> not told "403". They are dropped into an **infinite, random, fake SaaS** —
+> fake customers, fake invoices, fake API keys, endless exports and sitemaps —
+> while your real application keeps running at full speed. Zero runtime
+> dependencies, a handful of microseconds per request, bounded memory and
+> bandwidth.
+
+---
+
+## Why another anti-bot tool?
+
+Blocking a bot teaches it to rotate IP or change User-Agent. Rate limiting costs
+you a WAF and still lets the scraper try again. A CAPTCHA asks the bot to solve
+a puzzle. **A labyrinth asks the bot to keep working for nothing.**
+
+| | Block / 403 | Rate limit | CAPTCHA / PoW | **Cyber Labirinto** |
+|---|---|---|---|---|
+| Stops the request | yes | delays | challenges | **no — feeds it fake data** |
+| Teaches the bot to retry | yes | yes | yes | **no: 200 OK, plausible content** |
+| Pollutes stolen datasets | no | no | no | **yes: 100% generated fakes** |
+| Detects credential reuse | no | no | no | **yes: `clh_` honeytokens** |
+| Works on JSON APIs | yes | yes | no | **yes: fake JSON APIs + endless pagination** |
+| CPU cost | low | low | medium (hashing) | **~µs per request, one timer total** |
+| Works with any stack | vendor | vendor | vendor | **Node, Express, Fastify, Workers, Deno, Bun, Next.js, Nginx/OpenResty, Python ASGI/WSGI, reverse proxy** |
+
+Inspired by the best of [Anubis](https://github.com/TecharoHQ/anubis),
+[Krawl](https://github.com/BlessedRebuS/Krawl), Nepenthes, LaBrea, endlessh,
+PHP-HTTP-Tarpit, antlion and others — see [docs/comparison.md](docs/comparison.md).
+Cyber Labirinto's bet is different: **the trap is a believable product, not a wall.**
+
+## Features
+
+- **Infinite procedural labyrinth** — every response is generated from fresh
+  CSPRNG entropy: random customers, invoices, logs, API keys, sessions, files,
+  sitemaps, RSS. Same URL twice gives different data. Nothing is stored.
+- **Fake procedures that look real** — login failures with "2 attempts left",
+  password-reset email previews, CSV/NDJSON exports that stream forever, job
+  queues that stay "running", "Checking your browser" pages that poll forever,
+  sitemap indexes that chain endlessly, WordPress/PHP/`.env`/`.git` decoys that
+  return `200 OK` with plausible secrets.
+- **Honeytokens** — invisible trap links (`/__cl/t/<random>`) injected into
+  your real HTML pages, fake `clh_…` API keys, AWS/Stripe/SQL credentials in the
+  fake `.env`. Any request presenting one is instantly escalated.
+- **Low CPU by design** — regex detection with no catastrophic backtracking,
+  one `setInterval` drives *all* tarpitted connections, generators are pulled
+  lazily, response pages are capped at a few KB, `Set`/array windows are bounded.
+- **Bounded resources** — global bytes/second budget, per-connection byte and
+  time caps, max concurrent tarpits, LRU+TTL hard-capped store (50k records by
+  default), bounded webhook queue. Backpressure-aware (`drain`).
+- **Escalation, not instant ban** — `pass → monitor → tarpit → block` with
+  decayed suspicion score and exponential block durations. Auto-whitelisting of
+  declared good bots (Googlebot, Bingbot, uptime monitors), with optional
+  `verifyBot` hook.
+- **Shadow mode** — `mode: 'monitor'` never interferes; it only reports what it
+  *would* have done. Perfect for tuning thresholds on real traffic first.
+- **Reporting** — structured events via `onEvent`, JSONL file, batched webhook
+  with HMAC-SHA256 signature, Prometheus-format metrics.
+- **Multi-platform** — one shared rules file, native adapters for Node
+  (`http`, Express, Fastify), Fetch API (Cloudflare Workers, Deno, Bun,
+  Next.js), Python ASGI (FastAPI, Starlette, Django) and WSGI (Flask, Django),
+  plus a standalone reverse proxy and an OpenResty Lua script.
+- **Zero runtime dependencies**, ESM, no build step, runs on Node 18+.
+
+## How it works
+
+```mermaid
+flowchart LR
+    B[Bot] --> I[Identify<br/>botId = keyed hash of IP+UA]
+    I --> D[Detect<br/>UA · probes · headers · rate · timing · 404s · honeytokens]
+    D --> S[Score<br/>decayed suspicion, half-life 10 min]
+    S -->|&lt; suspect| P[Pass through<br/>+ honeypot injection]
+    S -->|&gt;= suspect| M[Monitor<br/>pass + events]
+    S -->|&gt;= tarpit| T[Tarpit<br/>fake SaaS / endless stream]
+    S -->|&gt;= block| X[Block for N minutes<br/>429 or fake blackhole page]
+    T --> R[Labyrinth<br/>random pages · cursors · clh_ keys · trap links]
+    X --> E[Events · JSONL · webhook · metrics]
+```
+
+1. **Identity** — `botId` is a keyed hash of the client IP and User-Agent
+   (configurable proxy trust). No raw IP is stored by default.
+2. **Detection** — cheap, ordered heuristics: honeytoken credentials and trap
+   namespace first (instant), then known vulnerability/secret-file paths,
+   automation User-Agents, browser-vs-headers contradictions, missing cookies,
+   velocity, robotic timing regularity, 404 ratio and path diversity.
+3. **Scoring** — weights add up and decay exponentially (half-life per preset).
+   Three thresholds: `suspect`, `tarpit`, `block`.
+4. **Policy** — `pass`, `monitor`, `tarpit`, `block` (exponential backoff,
+   capped). Monitor mode runs the same logic without interfering.
+5. **Response** — pages and streams are generated fresh for each request:
+   random data, random 12-char cursors, random trap tokens. A bot cannot infer
+   a seed, because there is no seed to infer: content is entropy-driven and
+   never repeated. The only stable thing is the fake "brand" of the tenant,
+   derived from the opaque `botId`.
+6. **Reporting** — every escalation becomes an event (throttled per bot) that
+   can go to stdout, a JSONL file, a signed webhook and Prometheus counters.
+
+## Quick start
+
+### Node / Express
+
+```js
+import express from 'express';
+import { createLabirinto } from 'cyber-labirinto';
+
+const lab = createLabirinto({ preset: 'balanced', secret: process.env.LABIRINTO_SECRET });
+const app = express();
+app.use(lab.middleware()); // humans pass through, bots get the maze
+app.get('/', (req, res) => res.send('<h1>Real SaaS</h1>'));
+app.listen(3000);
+```
+
+### Fastify
+
+```js
+import Fastify from 'fastify';
+import { createFastifyLabirinto } from 'cyber-labirinto/adapters/fastify';
+
+const { plugin } = createFastifyLabirinto({ preset: 'balanced', secret: process.env.LABIRINTO_SECRET });
+const app = Fastify();
+await app.register(plugin);
+```
+
+### Cloudflare Workers / Deno / Bun / Next.js (Fetch API, edge-safe)
+
+```js
+import { createFetchLabirinto } from 'cyber-labirinto/adapters/fetch';
+
+const lab = createFetchLabirinto({ preset: 'balanced', secret: env.LABIRINTO_SECRET });
+
+export default {
+  async fetch(request, env) {
+    const decision = lab.inspect(request);
+    if (decision.action === 'pass' || decision.action === 'monitor') {
+      return lab.wrap(await fetch(request), decision); // + honeypot injection
+    }
+    return lab.respond(decision, request); // fake pages / paced stream / 429
+  },
+};
+```
+
+### Any stack, zero code changes: reverse proxy
+
+```bash
+npx cyber-labirinto proxy --upstream http://127.0.0.1:3000 --port 8080
+# or
+docker build -t cyber-labirinto . && docker run -p 8080:8080 -e UPSTREAM=http://host.docker.internal:3000 cyber-labirinto
+```
+
+Point Nginx/Caddy/Traefik at `:8080`. Works for PHP, Python, Java, Rails,
+WordPress, Go — anything. See [integrations/nginx/nginx.conf.example](integrations/nginx/nginx.conf.example).
+
+### Python (ASGI / WSGI)
+
+```python
+from fastapi import FastAPI
+from cyberlabirinto import LabirintoASGIMiddleware
+
+app = FastAPI()
+app.add_middleware(LabirintoASGIMiddleware, preset="balanced", secret="change-me")
+```
+
+Flask/Django WSGI: `app.wsgi_app = LabirintoWSGIMiddleware(app.wsgi_app, preset="balanced")`.
+The Python package shares `rules/detection.json` and `rules/fake_data.json` with
+the JS core and covers detection, escalation, fake pages, endless exports and
+honeypot injection on ASGI.
+
+### Try the demo
+
+```bash
+npm run demo          # http://127.0.0.1:8099 — fake SaaS "Acme Analytics"
+```
+
+Open it in a browser: everything works. Hammer it with curl:
+
+```bash
+for i in $(seq 1 8); do curl -s -o /dev/null -w "%{http_code} " http://127.0.0.1:8099/api/data; done; echo
+# 200 200 200 429 429 429 429 429
+```
+
+```
+[monitor] score=23 GET /api/data ua.curl,session.noCookies
+[tarpit]  score=46 GET /api/data ua.curl,session.noCookies
+[block]   score=92 GET /api/data ua.curl,session.noCookies
+```
+
+Request #2 returned `200 OK` with a JSON list of 25 fake customers and a
+`next_cursor`. Request #3 returned another fake page. Request #4 got `429` with
+`Retry-After`. A real browser never sees any of it.
+
+## Configuration
+
+```js
+createLabirinto({
+  preset: 'balanced',        // gentle | balanced | strict | paranoid
+  mode: 'enforce',           // enforce | monitor (shadow) | off
+  secret: process.env.LABIRINTO_SECRET, // keep stable across instances
+  trustProxy: 1,             // false | true | number of proxies (XFF from the right)
+  blockMode: 'deny',         // deny (429) | blackhole (endless fake check) | tarpit
+  injectHoneypots: true,     // inject invisible trap links into real HTML
+  allowVerifiedBots: true,   // declared search/uptime bots pass (unless they probe)
+  verifyBot: (info) => null, // optional sync hook: true | false | null
+  allow: (info) => false,    // optional allowlist hook (API partners, ...)
+  protectPaths: null,        // null = everything, or ['/admin', '/api']
+  ignorePaths: ['/static/'],
+  thresholds: { suspect: 20, tarpit: 45, block: 90, halfLifeMs: 600000, blockBaseMs: 900000, blockMaxMs: 86400000 },
+  tarpit: {
+    maxConcurrent: 1000,     // simultaneous slow connections
+    bytesPerSecond: 64000,   // GLOBAL outbound budget for all tarpits
+    chunkSize: 512,
+    tickMs: 200,
+    maxDurationMs: 600000,   // per connection
+    maxBytesPerStream: 2000000,
+    pageDelay: { min: 120, max: 650 }, // ms delay before fake pages
+  },
+  webhook: { url: 'https://…', secret: '…', batchSize: 50, flushMs: 2000 },
+  logFile: '/var/log/labirinto.jsonl',
+  onEvent: (event) => console.log(event),
+  maxEntries: 50000,         // bounded in-memory store
+  ttlMs: 3600000,
+  includeIp: false,          // include raw IP in events (default: only botId)
+});
+```
+
+Presets:
+
+| Preset | suspect | tarpit | block | half-life | block base |
+|---|---|---|---|---|---|
+| `gentle` | 35 | 75 | 150 | 15 min | 10 min |
+| `balanced` (default) | 20 | 45 | 90 | 10 min | 15 min |
+| `strict` | 12 | 30 | 65 | 20 min | 30 min |
+| `paranoid` | 8 | 20 | 45 | 30 min | 60 min |
+
+Block duration doubles per offense up to `blockMaxMs` (24 h default).
+
+### Detection signals
+
+| Signal | Weight |
+|---|---|
+| Honeytoken credential (`clh_…`) in URL/headers/cookie | 150 |
+| Trap namespace `/__cl/…` or invisible honeypot link | 80 |
+| `path.*` probes: `.env`, `.git`, `wp-login`, `phpmyadmin`, backups, traversal, SQLi/XSS/JNDI, shell, actuator | 30–50 |
+| Automation UA: curl, wget, python-requests, Go-http-client, Java, node-fetch, Scrapy, HeadlessChrome, Playwright, scanners | 18–45 |
+| Browser UA missing `Accept-Language` / `Sec-Fetch-*` / `Accept-Encoding` / sending `Accept: */*` | 6–10 each |
+| Missing UA | 12 |
+| No cookies on navigation | 5 |
+| Velocity above 10 req/10 s | +4 per extra, max 40 |
+| Robotic timing regularity (CV < 0.18 over ≥ 6 requests) | 12 |
+| 404 ratio > 50% after 5 requests | 15 |
+| Path diversity > 15 distinct paths in last 20 | 10 |
+| Fake "good bot" (claims Googlebot but probes sensitive paths, or `verifyBot` says no) | 40 |
+
+Weights live in [`rules/detection.json`](rules/detection.json) and are shared by
+the JS and Python cores.
+
+### Events, webhook, metrics
+
+```json
+{"ts":"2026-01-01T12:00:00.000Z","event":"tarpit","botId":"kQ2…","score":46,
+ "reasons":[{"id":"ua.curl","weight":18},{"id":"session.noCookies","weight":5}],
+ "method":"GET","path":"/api/data","ua":"curl/8.5.0"}
+```
+
+Webhook batches are `POST`ed as `{"events":[…],"sent_at":"…"}` with header
+`x-cyber-labirinto-signature: sha256=<hmac>`. Prometheus text is available from
+`metricsText(engine, { tarpit_active: pool.size })`.
+
+## What is inside the maze?
+
+`GET /` on a tarpitted client returns a believable SaaS back-office. Recognised
+paths (all generated on the fly, all `200 OK` unless noted):
+
+| Path | What the bot gets |
+|---|---|
+| `/`, `/dashboard` | Fake overview: MRR, customers, activity, links |
+| `/admin/users`, `/admin/users/:id` | Endless customer tables, profiles, sessions, API keys |
+| `/login` (POST) | "Invalid email or password. N attempts remaining" + fake security events |
+| `/forgot` (POST) → `/email/preview` | Fake reset flow with a trap link |
+| `/settings`, `/billing` | Fake API keys (`clh_…`), invoices, card •••• 4242 |
+| `/files`, `/logs` | File manager, live log tail with auto-refresh |
+| `/search` | Infinite search results and cursors |
+| `/api/v1/*` | Fake JSON API: users list with endless `next_cursor`, keys, auth token, health, search, `202 queued` on POST |
+| `/export/users.csv`, `/export/invoices.csv`, `/api/v1/export` | **Endless paced streams** (CSV / NDJSON) until caps |
+| `/backup-*.zip`, `*.sql` | Endless fake SQL dump with fake users and API keys |
+| `/.env`, `/.git/config` | Plausible secrets: `AKIA…`, `clh_…` DB/Stripe/SMTP/JWT secrets |
+| `/wp-login.php`, `/xmlrpc.php`, `/wp-json/wp/v2/users` | WordPress decoys |
+| `/robots.txt` → `/sitemap-*.xml` | Disallowed "secret" paths, infinite sitemap index/urlset chain |
+| `/feed.xml` | Infinite RSS with `rel="next"` |
+| `/__cl/check`, `/__cl/poll` | Endless "Checking your browser" fake challenge |
+| Unknown paths | Fake 404 page with search and popular links |
+| POST/PUT/PATCH/DELETE | "Processing request… queued job_…" with auto-refresh |
+
+Every HTML page includes an invisible honeypot link and comment. Every API key
+and `.env` secret carries the `clh_` marker: if the bot ever *uses* it, the next
+request is blocked immediately.
+
+**Randomness:** each request is seeded from 128 bits of OS entropy
+(`crypto.getRandomValues` / `os.urandom`). Data, cursors, sitemap tokens and
+trap links are unpredictable and never repeat; there is no seed a bot could
+learn or replay. Emails only use reserved `.example` domains and IPs only come
+from RFC 5737 documentation ranges — no real person or host is ever represented.
+
+## Performance
+
+Run `npm run bench` (Node 24, single core, container):
+
+| Operation | Throughput |
+|---|---|
+| Detect: human navigation | **~238,000 ops/s** |
+| Detect: blocked bot (fast path) | **~756,000 ops/s** |
+| Detect: bot probe (`curl` + `/.env`) | **~38,500 ops/s** |
+| Render a fake maze page (random, ~5–10 KB) | **~8,000 pages/s** |
+| Generate an infinite stream chunk | **~78,000 chunks/s** |
+
+Heap after 650k mixed operations: ~39 MB. The tarpit uses **one timer** for all
+active connections, one small buffer per connection, and a global byte budget.
+A trapped bot receives at most `chunkSize` bytes per tick, so thousands of them
+cost less than a single busy loop.
+
+## Deployment notes
+
+- **Behind a proxy / CDN** — set `trustProxy: 1` (number of trusted proxies) so
+  the client IP is read from `X-Forwarded-For` from the right. The Fetch adapter
+  reads `CF-Connecting-IP`, `X-Real-IP`, then the first `X-Forwarded-For` entry.
+- **Stable secret** — set `secret` via env so several instances derive the same
+  `botId` and brand for a client. Without it a random per-process secret is used.
+- **Start in shadow mode** — `mode: 'monitor'` logs what *would* happen; watch
+  events for a day, then switch to `enforce`.
+- **Allow your API clients** — `allow: (info) => info.headers['x-api-key'] === '…'`
+  or `ignorePaths` for webhooks/health checks.
+- **Fail-open** — any internal error in detection/injection lets the real
+  request through; reporting errors are swallowed.
+- **TLS/proxy timeouts** — slow streams live up to `maxDurationMs` (10 min);
+  raise proxy read timeouts accordingly (see the Nginx example).
+- **Multiple instances** — the store is in-memory per process. That is fine for
+  a tarpit (losing a score just delays escalation); use sticky sessions or an
+  external store if you need shared state. No Redis requirement.
+- **Kubernetes / Docker** — see [docs/deployment.md](docs/deployment.md).
+
+## Comparison
+
+See [docs/comparison.md](docs/comparison.md) for the detailed table. Short
+version: Cyber Labirinto is not a WAF, not a CAPTCHA and not a TCP tarpit. It is
+an **HTTP deception layer** that plugs into your app or sits in front of it,
+returns believable fake SaaS content with infinite depth, and keeps resource
+usage flat while the bot wastes its own budget.
+
+## Safety, ethics, limits
+
+- Run it on systems you own or are authorised to protect. See [SECURITY.md](SECURITY.md).
+- Do not use it to trap humans on purpose, verified good crawlers, or to cause
+  damage. Resource limits are on by default; keep them on.
+- A determined bot with a real browser, residential IPs and human-like pacing
+  can stay below thresholds — that is expected, and `strict`/`paranoid` presets
+  plus `verifyBot` and allowlist hooks help. Nothing here is a silver bullet.
+- The maze is **deception**: never route legitimate customers into it. Start in
+  monitor mode, watch the events, and keep an `allow` hook for API partners.
+- See [docs/threat-model.md](docs/threat-model.md) for bypasses, fail-open
+  behaviour, privacy and legal notes.
+
+## Roadmap
+
+- [ ] Shared external store adapter (Redis) for multi-instance deployments
+- [ ] gRPC / Envoy filter example
+- [ ] Additional fake page generators (GraphQL, WebSocket decoys)
+- [ ] Go adapter
+- [ ] Signed bot-pass cookie (JS proof) for human verification
+- [ ] Typed SDK helpers for Cloudflare Durable Objects
+
+Ideas and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Development
+
+```bash
+npm test          # 65 tests: detector, labyrinth, tarpit, adapters, proxy, Express/Fastify
+npm run lint      # zero-dependency syntax + JSON + rules sync check
+npm run bench     # micro-benchmarks
+npm run demo      # fake SaaS demo on :8099
+PYTHONPATH=python pytest python/tests -q   # 14 Python tests
+node scripts/build-rules.mjs               # regenerate JS/Python copies of rules
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+<p align="center"><sub>Built with zero dependencies, one timer and a lot of fake invoices.</sub></p>

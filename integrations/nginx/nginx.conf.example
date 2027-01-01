@@ -1,0 +1,54 @@
+# Cyber Labirinto behind Nginx — two options.
+#
+# OPTION A (recommended, full labyrinth): Nginx in front, Cyber Labirinto
+# reverse proxy behind it. Any stack works: PHP, Python, Java, Ruby, Go, Node.
+#
+#   client -> nginx (TLS, rate limit) -> cyber-labirinto proxy :8080 -> app :3000
+
+upstream app_backend  { server 127.0.0.1:3000; keepalive 32; }
+upstream labirinto    { server 127.0.0.1:8080; keepalive 32; }
+
+# Cheap first-pass classification in plain Nginx (no Lua needed).
+map $http_user_agent $cl_suspicious_ua {
+    default 0;
+    ~*(curl|wget|python-requests|python-urllib|aiohttp|httpx|go-http-client|java/|okhttp|scrapy|headlesschrome|phantomjs|selenium|playwright|puppeteer|masscan|sqlmap|nikto|nuclei|gobuster|ffuf) 1;
+}
+
+# Never rate-limit the trap namespace away: the labyrinth is the punishment.
+limit_req_zone $binary_remote_addr zone=cl_perip:10m rate=20r/s;
+
+server {
+    listen 80;
+    server_name app.example;
+
+    # Everything goes through the labirinto proxy: it passes humans through to
+    # the app and traps bots with an infinite maze.
+    location / {
+        limit_req zone=cl_perip burst=40 nodelay;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        # The labirinto proxy evaluates X-Forwarded-For: set trustProxy: 1.
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_read_timeout 700s;
+        proxy_send_timeout 700s;
+        proxy_buffering off;            # required for slow-drip streams
+        proxy_pass http://labirinto;
+    }
+}
+
+# OPTION B (no Node sidecar, OpenResty): use the Lua script instead.
+#
+#   lua_shared_dict cyber_labirinto 10m;
+#   init_by_lua_block { require("cyber-labirinto").init({ preset = "balanced" }) }
+#   server {
+#     location / {
+#       access_by_lua_block { require("cyber-labirinto").access() }
+#       proxy_pass http://app_backend;
+#     }
+#   }
+#
+# Load it with: lua_package_path "/path/to/integrations/nginx/?.lua;;";

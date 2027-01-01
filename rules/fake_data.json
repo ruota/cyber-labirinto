@@ -1,0 +1,95 @@
+{
+  "brands": [
+    "NimbusOps", "Ledgerly", "Quantia", "Vaultline", "OrbitDesk", "PulseGrid",
+    "StackNova", "BrightMetrics", "FlowPilot", "Corely", "DataMint", "TaskOrbit",
+    "CloudHarbor", "Zenboard", "MetricFox", "PayLoop", "SyncWave", "InsightHub",
+    "FormForge", "ScaleKit", "NovaCRM", "LinkVault", "BlueThread", "GridSense"
+  ],
+  "taglines": [
+    "Ship faster with confidence",
+    "The operating system for modern teams",
+    "Analytics that actually explain",
+    "Infrastructure without the busywork",
+    "Revenue operations, simplified",
+    "Your data, finally in one place",
+    "Automate the boring parts of growth",
+    "Security and compliance on autopilot"
+  ],
+  "firstNames": [
+    "Luca", "Marco", "Giulia", "Sofia", "Andrea", "Elena", "Matteo", "Chiara",
+    "Davide", "Sara", "James", "Emily", "Michael", "Sarah", "Daniel", "Laura",
+    "Thomas", "Anna", "Robert", "Julia", "David", "Maria", "Kevin", "Nina",
+    "Omar", "Priya", "Wei", "Yuki", "Ivan", "Olga", "Diego", "Camila",
+    "Ethan", "Grace", "Noah", "Zoe", "Liam", "Maya", "Adam", "Lea"
+  ],
+  "lastNames": [
+    "Rossi", "Bianchi", "Romano", "Colombo", "Ricci", "Marino", "Greco", "Bruno",
+    "Gallo", "Conti", "Smith", "Johnson", "Brown", "Taylor", "Wilson", "Clark",
+    "Lewis", "Walker", "Hall", "Young", "King", "Wright", "Scott", "Green",
+    "Baker", "Adams", "Nelson", "Carter", "Mitchell", "Perez", "Garcia", "Lopez",
+    "Gonzalez", "Miller", "Davis", "Martinez", "Anderson", "Thomas", "Moore", "Jackson"
+  ],
+  "domains": [
+    "acme-mail.example", "northwind.example", "globex.example", "initech.example",
+    "umbrella-corp.example", "stark-industries.example", "wayne-enterprises.example",
+    "cyberdyne.example", "soylent.example", "tyrell.example", "oscorp.example",
+    "vandelay.example", "dunder-mifflin.example", "pied-piper.example",
+    "hooli.example", "massive-dynamic.example", "vehement-capital.example"
+  ],
+  "plans": ["Starter", "Growth", "Business", "Enterprise"],
+  "statuses": ["active", "active", "active", "trialing", "past_due", "canceled", "paused"],
+  "roles": ["owner", "admin", "member", "billing", "viewer"],
+  "countries": ["IT", "US", "DE", "FR", "ES", "GB", "NL", "BR", "IN", "CA", "PL", "SE"],
+  "regions": ["eu-west-1", "eu-central-1", "us-east-1", "us-west-2", "ap-southeast-1"],
+  "userAgents": [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36 Edg/123.0.0.0",
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.82 Mobile Safari/537.36"
+  ],
+  "sitePages": [
+    "/pricing", "/docs", "/docs/api", "/changelog", "/status", "/integrations",
+    "/customers", "/security", "/careers", "/blog", "/api-docs", "/terms",
+    "/privacy", "/about", "/contact", "/enterprise", "/templates", "/roadmap"
+  ],
+  "dirs": [
+    "Documents", "Invoices", "Reports", "Exports", "Backups", "Contracts",
+    "HR", "Marketing", "Engineering", "Legal", "Finance", "Design", "Sales", "Archive"
+  ],
+  "files": [
+    "q4-report.pdf", "invoice-2041.pdf", "users-export.csv", "backup-2025-11-03.tar.gz",
+    "contract-acme-2025.docx", "board-minutes.pdf", "payroll-october.xlsx",
+    "roadmap-2026.pptx", "customer-list.csv", "secrets.yaml", "keys.json",
+    "api-usage-report.xlsx", "security-audit.pdf", "pricing-v3.pdf", "notes.txt",
+    "onboarding-checklist.md", "budget-2026.xlsx", "investor-update.pdf",
+    "database-schema.sql", "staging-dump.sql.gz", "logo-final-v7.png", "meeting-notes.txt"
+  ],
+  "activityVerbs": [
+    "updated billing plan", "invited a member", "exported a report", "rotated an API key",
+    "changed workspace settings", "connected Slack", "created a webhook", "enabled SSO",
+    "deleted a project", "viewed an invoice", "reset a password", "created an API token",
+    "downloaded a backup", "changed the owner role", "upgraded the subscription"
+  ],
+  "apps": ["Production", "Staging", "Internal tools", "Data pipeline", "Mobile backend", "Webhook worker"],
+  "fileSizes": ["12 KB", "48 KB", "230 KB", "1.2 MB", "4.8 MB", "18 MB", "64 MB", "142 MB"],
+  "logLevels": ["INFO", "INFO", "INFO", "WARN", "ERROR", "DEBUG"],
+  "logMessages": [
+    "GET /api/v1/users 200 18ms",
+    "POST /api/v1/auth/login 200 42ms",
+    "GET /api/v1/invoices 200 31ms",
+    "PUT /api/v1/settings 200 55ms",
+    "GET /api/v1/exports 202 12ms",
+    "POST /api/v1/webhooks/test 200 94ms",
+    "GET /api/v1/health 200 2ms",
+    "POST /api/v1/keys 201 27ms",
+    "GET /api/v1/audit 200 38ms",
+    "GET /api/v1/projects 200 23ms",
+    "worker: processed export job",
+    "worker: retried webhook delivery",
+    "cache: warmed 128 keys",
+    "scheduler: nightly snapshot queued",
+    "auth: session refreshed"
+  ]
+}

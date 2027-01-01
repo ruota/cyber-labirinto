@@ -1,0 +1,78 @@
+{
+  "name": "cyber-labirinto",
+  "version": "0.1.0",
+  "description": "Infinite procedural labyrinth and low-CPU tarpit for malicious bots. Zero-dependency middleware for Node, Express, Fastify, Fetch/Workers, Deno, Bun, Next.js, a standalone reverse proxy, OpenResty and Python ASGI/WSGI.",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./adapters/node": "./src/adapters/node.js",
+    "./adapters/fetch": "./src/adapters/fetch.js",
+    "./adapters/fastify": "./src/adapters/fastify.js",
+    "./adapters/proxy": "./src/adapters/proxy.js",
+    "./rules": "./rules/detection.json"
+  },
+  "bin": {
+    "cyber-labirinto": "./src/cli.js"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "src/",
+    "rules/",
+    "python/",
+    "integrations/",
+    "README.md",
+    "README.it.md",
+    "assets/",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "lint": "node scripts/lint.mjs",
+    "bench": "node bench/bench.mjs",
+    "demo": "node src/cli.js demo",
+    "build:rules": "node scripts/build-rules.mjs",
+    "prepublishOnly": "npm test && npm run lint"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "anti-bot",
+    "tarpit",
+    "honeypot",
+    "labyrinth",
+    "bot-mitigation",
+    "scraper",
+    "security",
+    "express",
+    "fastify",
+    "cloudflare-workers",
+    "nextjs",
+    "nginx",
+    "openresty",
+    "fastapi",
+    "django",
+    "flask",
+    "waf",
+    "deception"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cyber-labirinto/cyber-labirinto.git"
+  },
+  "homepage": "https://github.com/cyber-labirinto/cyber-labirinto#readme",
+  "bugs": {
+    "url": "https://github.com/cyber-labirinto/cyber-labirinto/issues"
+  },
+  "devDependencies": {
+    "express": "^5.3.0",
+    "fastify": "^5.12.10"
+  }
+}

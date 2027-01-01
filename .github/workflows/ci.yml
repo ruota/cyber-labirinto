@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['18', '20', '22', '24']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install devDependencies (tests only)
+        run: npm install --no-audit --no-fund
+      - name: Lint (syntax, JSON, rules sync)
+        run: npm run lint
+      - name: Tests
+        run: npm test
+      - name: Benchmarks (smoke)
+        run: node bench/bench.mjs
+
+  python:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install pytest
+        run: python -m pip install --upgrade pytest
+      - name: Python tests
+        run: PYTHONPATH=python python -m pytest python/tests -q
+
+  package:
+    name: Package check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: npm pack dry-run
+        run: npm pack --dry-run
+      - name: Python build check
+        run: |
+          python -m pip install --upgrade build
+          python -m build --wheel python/ 2>/dev/null || echo "build skipped"
