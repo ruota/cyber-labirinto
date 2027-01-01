@@ -7,7 +7,7 @@ page.**
 
 | Project | Approach | Where it runs | Infinite fake content | Fake data / honeytokens | Fits JSON APIs | Cost model |
 |---|---|---|---|---|---|---|
-| **Cyber Labirinto** | Deception middleware + tarpit + escalation | In-process (Node, Edge, Python), reverse proxy, OpenResty | Yes: random procedural pages, cursors, streams, sitemaps, RSS | Yes: `clh_` creds, `.env`, invisible trap links | Yes: fake JSON API + endless pagination | Zero deps, ~µs/request, one timer |
+| **Cyber Labirinto** | Deception middleware + tarpit + escalation | In-process (Node, Edge, Python), reverse proxy, OpenResty | Yes: random procedural pages, cursors, streams, sitemaps, RSS | Yes: realistic registered creds, `.env`, secret-namespaced trap links | Yes: fake JSON API + endless pagination | Zero deps, ~µs/request, one timer |
 | [Anubis](https://github.com/TecharoHQ/anubis) | Proof-of-work challenge in front of the app | Reverse proxy (single binary) | No (challenge page) | No | PoW breaks plain API clients | Client CPU for PoW; strong at stopping AI scrapers |
 | [Krawl](https://github.com/BlessedRebuS/Krawl) | Cloud-native deception server / anti-crawler | Separate service | Deception content | Yes | Partially | Separate infrastructure |
 | Nepenthes / LaBrea | Tarpits / honeypots at TCP level | Network | No (hold connections) | No | No | Network level, not HTTP |
@@ -25,9 +25,10 @@ page.**
    stored. Scraped output is worthless and the bot keeps walking.
 2. **Escalation instead of a wall.** Pass → monitor → tarpit → block with
    exponential backoff; shadow mode to tune on real traffic.
-3. **Honeytokens that ring twice.** Hidden trap links in your *real* pages catch
-   stealth bots; `clh_` credentials in the fake `.env`/API trigger an immediate
-   block when reused against real endpoints.
+3. **Honeytokens that ring twice.** Hidden trap links in your *real* pages
+   (secret-derived namespace, varied markup) catch stealth bots; realistic
+   unmarked credentials in the fake `.env`/API are tracked in a bounded registry
+   and trigger an immediate block when reused against real endpoints.
 4. **Resource discipline as a first-class feature.** One timer, token-bucket
    bandwidth, per-connection caps, bounded store, backpressure, fail-open.
 5. **Platform breadth with one rules file.** Node/Express/Fastify, Fetch
@@ -57,6 +58,6 @@ JavaScript, and feed the signed webhook events into CrowdSec/SIEM/fail2ban.
 - **PHP-HTTP-Tarpit**, **antlion**, **web-tarpit** — HTTP tarpit patterns.
 - **atlas-ice** — decoy suites and fake shells.
 
-The design choices here (CSPRNG content, bandwidth-budgeted single-timer pump,
+The design choices here (keyed deterministic content, bandwidth-budgeted single-timer pump,
 honeytoken credentials, shadow-first policy, zero-dependency multi-runtime core)
 were informed by what those projects do well and where they leave room.

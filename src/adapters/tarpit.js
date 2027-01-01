@@ -11,6 +11,7 @@ export class TarpitPool {
     tickMs = 200,
     maxDurationMs = 600000,
     maxBytesPerStream = 2000000,
+    pacingJitter = 0,
   } = {}) {
     this.maxConcurrent = maxConcurrent;
     this.bytesPerSecond = bytesPerSecond;
@@ -18,6 +19,7 @@ export class TarpitPool {
     this.tickMs = tickMs;
     this.maxDurationMs = maxDurationMs;
     this.maxBytesPerStream = maxBytesPerStream;
+    this.pacingJitter = Math.max(0, Math.min(0.9, Number(pacingJitter) || 0));
     this.entries = [];
     this.timer = null;
     this.last = 0;
@@ -52,6 +54,7 @@ export class TarpitPool {
       res, generator, contentType,
       chunk: null, offset: 0, paused: false, closed: false,
       sent: 0,
+      nextAt: 0,
       maxBytes: Math.min(maxBytes || this.maxBytesPerStream, this.maxBytesPerStream),
       deadline: now + Math.min(maxDurationMs || this.maxDurationMs, this.maxDurationMs),
       startedAt: now,
@@ -101,6 +104,7 @@ export class TarpitPool {
     while (i < this.entries.length && this.budget > 0) {
       const entry = this.entries[i];
       if (entry.closed) { this.remove(entry); finishedAny = true; continue; }
+      if (now < entry.nextAt) { i++; continue; }
       if (now >= entry.deadline || entry.sent >= entry.maxBytes) {
         this.finish(entry);
         finishedAny = true;
@@ -136,6 +140,9 @@ export class TarpitPool {
       entry.sent += bytes;
       this.totalBytes += bytes;
       this.budget -= bytes;
+      if (this.pacingJitter > 0) {
+        entry.nextAt = now + this.tickMs * (1 + (Math.random() * 2 - 1) * this.pacingJitter);
+      }
       if (ok === false) entry.paused = true;
       if (entry.sent >= entry.maxBytes || now >= entry.deadline) {
         this.finish(entry);

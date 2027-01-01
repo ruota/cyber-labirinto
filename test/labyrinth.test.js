@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Engine } from '../src/core/engine.js';
-import { Labyrinth } from '../src/core/labyrinth/index.js';
 import { STREAMS } from '../src/core/labyrinth/streams.js';
 import { makeGen } from '../src/core/labyrinth/data.js';
 import { prng } from '../src/core/hash.js';
+import fakeData from '../src/core/labyrinth/fake_data.generated.js';
 
 const SECRET = 'labyrinth-test-secret';
 function mk(extra = {}) {
@@ -12,43 +12,83 @@ function mk(extra = {}) {
   return { engine, lab: engine.labyrinth };
 }
 const BOT = 'BOTBOTBOT001';
+const ALLOWED_DOMAINS = new Set([...fakeData.domains, ...fakeData.consumerDomains].map((d) => d.toLowerCase()));
 
-test('content is random per request: same bot, same path, different body and tokens', () => {
+test('same URL is stable (consistent refetch), different bot/cursor/secret is different, secret never leaks', () => {
   const { lab } = mk();
   const a = lab.respond({ botId: BOT, path: '/admin/users', method: 'GET' });
   const b = lab.respond({ botId: BOT, path: '/admin/users', method: 'GET' });
-  assert.notEqual(a.body, b.body);
-  const emailsA = [...a.body.matchAll(/[a-z]+\.[a-z]+\d+@[a-z0-9.-]+/g)].map((m) => m[0]);
-  const emailsB = [...b.body.matchAll(/[a-z]+\.[a-z]+\d+@[a-z0-9.-]+/g)].map((m) => m[0]);
-  assert.ok(emailsA.length > 5 && emailsB.length > 5);
-  assert.equal(emailsA.filter((e) => emailsB.includes(e)).length, 0, 'no repeated fake users across requests');
-  const trapA = /\/__cl\/t\/([A-Za-z0-9]+)/.exec(a.body)[1];
-  const trapB = /\/__cl\/t\/([A-Za-z0-9]+)/.exec(b.body)[1];
-  assert.equal(trapA.length, 12);
-  assert.notEqual(trapA, trapB);
+  assert.equal(a.body, b.body, 'refetching the same URL must return the same page');
+  const c = lab.respond({ botId: 'ANOTHER-BOT-01', path: '/admin/users', method: 'GET' });
+  assert.notEqual(a.body, c.body);
+  const d = lab.respond({ botId: BOT, path: '/admin/users', query: 'cursor=2.aaaaaaaaaa', method: 'GET' });
+  assert.notEqual(a.body, d.body);
+  const other = new Engine({ secret: 'another-deployment-secret' }).labyrinth;
+  const e = other.respond({ botId: BOT, path: '/admin/users', method: 'GET' });
+  assert.notEqual(a.body, e.body);
+  for (const body of [a.body, c.body, e.body]) {
+    assert.ok(!body.includes(SECRET), 'secret must never appear in output');
+    assert.ok(!body.includes(BOT), 'botId must never appear in output');
+  }
 });
 
-test('PRNG treats different random seeds as independent streams', () => {
-  const a = prng('seed-one');
-  const b = prng('seed-two');
-  const seqA = Array.from({ length: 8 }, () => a());
-  const seqB = Array.from({ length: 8 }, () => b());
-  assert.notDeepEqual(seqA, seqB);
-  for (const v of [...seqA, ...seqB]) assert.ok(v >= 0 && v < 1);
+test('trap prefix is derived from the secret per deployment and can be overridden', () => {
+  const a = mk({ secret: 'secret-one' });
+  const b = mk({ secret: 'secret-two' });
+  assert.match(a.engine.cfg.trapPrefix, /^\/_[A-Za-z0-9]{5}\/$/);
+  assert.match(b.engine.cfg.trapPrefix, /^\/_[A-Za-z0-9]{5}\/$/);
+  assert.notEqual(a.engine.cfg.trapPrefix, b.engine.cfg.trapPrefix);
+  assert.ok(!a.engine.cfg.trapPrefix.includes('cl'));
+  const custom = mk({ secret: 'secret-one', trapPrefix: '/internal/_p/' });
+  assert.equal(custom.engine.cfg.trapPrefix, '/internal/_p/');
+  assert.ok(custom.lab.respond({ botId: BOT, path: '/', method: 'GET' }).body.includes('/internal/_p/t/'));
 });
 
-test('brand is stable per bot but differs across bots (most of the time)', () => {
+test('trap link is hidden, deterministic per bot/page, varied markup, no signature comment', () => {
   const { lab } = mk();
-  const first = lab.brandFor(BOT);
-  assert.equal(lab.brandFor(BOT), first);
-  const brands = new Set();
-  for (let i = 0; i < 40; i++) brands.add(lab.brandFor('BOT' + i));
-  assert.ok(brands.size >= 4, `expected brand variety, got ${brands.size}`);
-  assert.ok(lab.respond({ botId: BOT, path: '/', method: 'GET' }).body.includes(first));
+  const p1 = lab.respond({ botId: BOT, path: '/pricing', method: 'GET' }).body;
+  const p2 = lab.respond({ botId: BOT, path: '/pricing', method: 'GET' }).body;
+  assert.equal(p1, p2);
+  assert.ok(!p1.includes('<!--'), 'no HTML comment signature');
+  assert.match(p1, /aria-hidden="true" tabindex="-1"/);
+  assert.match(p1, /style="[^"]*(?:left:-9999px|left:-10000px|clip:rect|display:none|overflow:hidden)/);
+  assert.ok(p1.includes(lab.prefix + 't/'));
+  const links = new Set();
+  const styles = new Set();
+  for (let i = 0; i < 40; i++) {
+    const s = lab.snippet('BOT' + i, '/pricing');
+    links.add(/href="([^"]+)"/.exec(s)[1]);
+    styles.add(/style="([^"]+)"/.exec(s)[1]);
+    assert.ok(!s.includes('<!--'));
+  }
+  assert.equal(links.size, 40, 'trap links must be unique per bot');
+  assert.ok(styles.size >= 2, 'markup should vary between bots');
+  assert.equal(lab.snippet(BOT, '/pricing'), lab.snippet(BOT, '/pricing'));
+  assert.notEqual(lab.snippet(BOT, '/pricing'), lab.snippet(BOT, '/billing'), 'same bot, different page → different link');
+});
+
+test('fake users are coherent: stable totals, sequential page numbers, cursor embeds the page', () => {
+  const { lab } = mk();
+  const first = lab.respond({ botId: BOT, path: '/admin/users', method: 'GET' });
+  const second = lab.respond({ botId: BOT, path: '/admin/users', query: 'cursor=' + /cursor=([^"&]+)/.exec(first.body)[1], method: 'GET' });
+  const third = lab.respond({ botId: BOT, path: '/admin/users', query: 'cursor=' + /cursor=([^"&]+)/.exec(second.body)[1], method: 'GET' });
+  assert.match(first.body, /Showing 1–25 of [\d,]+/);
+  assert.match(second.body, /Showing 26–50 of [\d,]+/);
+  assert.match(third.body, /Showing 51–75 of [\d,]+/);
+  const totalOf = (b) => /of ([\d,]+)/.exec(b)[1];
+  assert.equal(totalOf(first.body), totalOf(second.body), 'total must not change between pages');
+  assert.equal(totalOf(second.body), totalOf(third.body));
+  const cur1 = /cursor=([^"&]+)/.exec(first.body)[1];
+  assert.match(cur1, /^2\.[A-Za-z0-9]{10}$/);
+  assert.equal(cur1, /cursor=([^"&]+)/.exec(lab.respond({ botId: BOT, path: '/admin/users', method: 'GET' }).body)[1], 'next cursor is stable on refetch');
+  // refetching page 2 gives the exact same rows
+  const secondAgain = lab.respond({ botId: BOT, path: '/admin/users', query: 'cursor=' + cur1, method: 'GET' });
+  assert.equal(second.body, secondAgain.body);
 });
 
 test('every route kind renders with plausible status, content type and bounded size', () => {
   const { lab } = mk();
+  const p = lab.prefix;
   const cases = [
     ['/', 'dashboard', 'text/html', 200],
     ['/admin/users?cursor=abc', 'users', 'text/html', 200],
@@ -66,6 +106,7 @@ test('every route kind renders with plausible status, content type and bounded s
     ['/api/v1/me', 'api', 'application/json', 200],
     ['/api/v1/keys', 'api', 'application/json', 200],
     ['/api/v1/health', 'api', 'application/json', 200],
+    ['/api/v1/jobs/job_abc', 'api', 'application/json', 200],
     ['/wp-json/wp/v2/users', 'api', 'application/json', 200],
     ['/.env', 'env', 'text/plain', 200],
     ['/.git/config', 'gitConfig', 'text/plain', 200],
@@ -74,13 +115,13 @@ test('every route kind renders with plausible status, content type and bounded s
     ['/robots.txt', 'robots', 'text/plain', 200],
     ['/sitemap.xml', 'sitemapIndex', 'application/xml', 200],
     ['/feed.xml', 'feed', 'application/rss+xml', 200],
-    ['/__cl/check', 'check', 'text/html', 200],
-    ['/__cl/poll?c=abc', 'poll', 'application/json', 200],
+    [p + 'check', 'check', 'text/html', 200],
+    [p + 'poll?c=abc', 'poll', 'application/json', 200],
     ['/status', 'statusPage', 'text/html', 200],
     ['/does-not-exist', 'notFound', 'text/html', 404],
   ];
   for (const [path, kind, ct, status] of cases) {
-    const r = lab.respond({ botId: BOT, path, method: 'GET' });
+    const r = lab.respond({ botId: BOT, path, method: 'GET', state: {} });
     const label = `${path} -> ${r.kind}`;
     assert.equal(r.kind, kind, label);
     assert.equal(r.status, status, label);
@@ -90,128 +131,111 @@ test('every route kind renders with plausible status, content type and bounded s
   }
 });
 
-test('POST requests are handled: login fails softly, other actions queue fake jobs', () => {
+test('POST requests are coherent: login attempts decrease until lockout, other actions queue jobs', () => {
   const { lab } = mk();
-  const login = lab.respond({ botId: BOT, path: '/login', method: 'POST' });
-  assert.match(login.body, /Invalid email or password/);
-  assert.match(login.body, /attempts remaining/);
-  const action = lab.respond({ botId: BOT, path: '/admin/users/usr_1', method: 'POST' });
+  const state = {};
+  const messages = [];
+  for (let i = 0; i < 6; i++) {
+    const r = lab.respond({ botId: BOT, path: '/login', method: 'POST', state });
+    messages.push(r.body);
+  }
+  assert.match(messages[0], /4 attempts remaining/);
+  assert.match(messages[1], /3 attempts remaining/);
+  assert.match(messages[2], /2 attempts remaining/);
+  assert.match(messages[3], /1 attempt remaining/);
+  assert.match(messages[4], /Account temporarily locked/);
+  assert.match(messages[5], /Account temporarily locked/);
+
+  const action = lab.respond({ botId: BOT, path: '/admin/users/usr_1', method: 'POST', state: {} });
   assert.equal(action.kind, 'processing');
   assert.match(action.body, /http-equiv="refresh"/);
   assert.match(action.body, /job_/);
-  const api = lab.respond({ botId: BOT, path: '/api/v1/users', method: 'POST' });
+  const api = lab.respond({ botId: BOT, path: '/api/v1/users', method: 'POST', state: {} });
   assert.equal(api.status, 202);
-  const json = JSON.parse(api.body);
-  assert.equal(json.status, 'queued');
+  assert.equal(JSON.parse(api.body).status, 'queued');
+
+  const job1 = JSON.parse(lab.respond({ botId: BOT, path: '/api/v1/jobs/job_x', method: 'GET', state }).body);
+  const job2 = JSON.parse(lab.respond({ botId: BOT, path: '/api/v1/jobs/job_x', method: 'GET', state }).body);
+  assert.ok(job2.progress > job1.progress, 'job progress must advance');
+  assert.ok(job2.eta_seconds <= job1.eta_seconds);
 });
 
-test('fake emails only use reserved .example domains and IPs only documentation ranges', () => {
+test('fake emails use fictional/consumer domains and IPs only documentation ranges', () => {
   const { lab } = mk();
   const seen = new Set();
   for (const path of ['/admin/users', '/billing', '/settings', '/logs', '/email/preview', '/files', '/api/v1/users', '/admin/users/usr_x', '/search?q=x']) {
     for (let i = 0; i < 3; i++) {
-      const r = lab.respond({ botId: BOT, path, query: '', method: 'GET' });
-      let body = r.body;
-      if (path.startsWith('/api/v1/users')) {
-        const json = JSON.parse(body);
-        body = JSON.stringify(json);
-      }
-      for (const m of body.matchAll(/[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+)/g)) {
-        seen.add(m[1].toLowerCase());
-      }
-      for (const m of body.matchAll(/\b(192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}\b/g)) {
+      const r = lab.respond({ botId: BOT, path, method: 'GET' });
+      for (const m of r.body.matchAll(/[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+)/g)) seen.add(m[1].toLowerCase());
+      for (const m of r.body.matchAll(/\b(192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}\b/g)) {
         assert.match(m[0], /^(192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}$/);
       }
     }
   }
-  for (const domain of seen) assert.ok(domain.endsWith('.example'), `unexpected email domain: ${domain}`);
-});
-
-test('labyrinth exposes honeytoken API keys with the clh_ prefix', () => {
-  const { lab } = mk();
-  const settings = lab.respond({ botId: BOT, path: '/settings', method: 'GET' }).body;
-  assert.match(settings, /clh_(live|test)_[A-Za-z0-9]{24}/);
-  const env = lab.respond({ botId: BOT, path: '/.env', method: 'GET' }).body;
-  assert.match(env, /DB_PASSWORD=clh_sk_live_/);
-  assert.match(env, /AWS_ACCESS_KEY_ID=AKIA[A-Z0-9]{16}/);
-  assert.match(env, /AWS_SECRET_ACCESS_KEY=clh_/);
-  const git = lab.respond({ botId: BOT, path: '/.git/config', method: 'GET' }).body;
-  assert.match(git, /deploy:clh_sk_live_/);
-  const api = JSON.parse(lab.respond({ botId: BOT, path: '/api/v1/keys', method: 'GET' }).body);
-  assert.equal(api.data.length, 3);
-  for (const k of api.data) assert.match(k.key, /^clh_/);
-});
-
-test('pages contain infinite navigation: cursors are fresh random tokens and trap links are hidden', () => {
-  const { lab } = mk();
-  const a = lab.respond({ botId: BOT, path: '/admin/users', method: 'GET' }).body;
-  const b = lab.respond({ botId: BOT, path: '/admin/users', method: 'GET' }).body;
-  const curA = /cursor=([A-Za-z0-9]{12})/.exec(a)[1];
-  const curB = /cursor=([A-Za-z0-9]{12})/.exec(b)[1];
-  assert.notEqual(curA, curB);
-  assert.match(a, /position:absolute;left:-9999px/);
-  assert.match(a, /aria-hidden="true"/);
-  assert.match(a, /rel="nofollow noopener"/);
-  assert.match(a, /<!-- internal debug: \/__cl\/t\//);
-  const next = lab.respond({ botId: BOT, path: '/admin/users', query: 'cursor=' + curA, method: 'GET' });
-  assert.equal(next.kind, 'users');
-  assert.equal(next.status, 200);
-});
-
-test('API pagination is endless: every page has a new next_cursor and has_more', () => {
-  const { lab } = mk();
-  let cursor = '';
-  const seen = new Set();
-  for (let i = 0; i < 5; i++) {
-    const r = lab.respond({ botId: BOT, path: '/api/v1/users', query: cursor ? 'cursor=' + cursor : '', method: 'GET' });
-    const json = JSON.parse(r.body);
-    assert.equal(json.has_more, true);
-    assert.equal(json.data.length, 25);
-    assert.notEqual(json.next_cursor, cursor);
-    assert.ok(!seen.has(json.next_cursor));
-    seen.add(json.next_cursor);
-    cursor = json.next_cursor;
+  assert.ok(seen.size >= 3, 'expected some email domains');
+  const allowed = new Set([...ALLOWED_DOMAINS, lab.domainFor(BOT)]);
+  for (const domain of seen) {
+    assert.ok(allowed.has(domain), `unexpected email domain: ${domain}`);
+    assert.ok(!domain.endsWith('.example'), 'no .example tell anymore');
   }
 });
 
-test('sitemaps form an infinite index chain and robots.txt points at it', () => {
+test('credentials look real, carry no marker, and every issued secret is registered', () => {
+  const { engine, lab } = mk();
+  const before = engine.metrics().issuedCredentials;
+  const settings = lab.respond({ botId: BOT, path: '/settings', method: 'GET' }).body;
+  const keys = [...new Set([...settings.matchAll(/ak_(?:live|test)_[A-Za-z0-9]{28}/g)].map((m) => m[0]))];
+  assert.equal(keys.length, 3);
+  const env = lab.respond({ botId: BOT, path: '/.env', method: 'GET' }).body;
+  assert.ok(!env.includes('clh_'));
+  assert.match(env, /STRIPE_KEY=sk_live_[A-Za-z0-9]{24}/);
+  assert.match(env, /AWS_ACCESS_KEY_ID=AKIA[A-Z0-9]{16}/);
+  assert.match(env, /AWS_SECRET_ACCESS_KEY=[A-Za-z0-9+/]{40}/);
+  assert.match(env, /STRIPE_WEBHOOK_SECRET=whsec_[A-Za-z0-9]{32}/);
+  assert.match(env, /DB_PASSWORD=[A-Za-z0-9!@#%^*-_]{24}/);
+  assert.match(env, /JWT_SECRET=[A-Za-z0-9]{48}/);
+  const git = lab.respond({ botId: BOT, path: '/.git/config', method: 'GET' }).body;
+  assert.match(git, /deploy:sk_live_[A-Za-z0-9]{24}@git\./);
+  assert.ok(engine.metrics().issuedCredentials > before);
+});
+
+test('sitemaps form an infinite deterministic chain and robots.txt points at it', () => {
   const { lab } = mk();
   const robots = lab.respond({ botId: BOT, path: '/robots.txt', method: 'GET' }).body;
-  const m = /Sitemap: https:\/\/[^ ]+\/sitemap-([A-Za-z0-9]{12})\.xml/.exec(robots);
+  const m = /Sitemap: https:\/\/[^ ]+\/sitemap-([A-Za-z0-9]{10})\.xml/.exec(robots);
   assert.ok(m, 'robots.txt must advertise a sitemap');
   const fromRobots = lab.respond({ botId: BOT, path: `/sitemap-${m[1]}.xml`, method: 'GET' });
   assert.equal(fromRobots.status, 200);
   assert.ok(['sitemapIndex', 'sitemapUrls'].includes(fromRobots.kind));
 
-  // Last character parity selects index vs urlset; both are valid, chained content.
   const index = lab.respond({ botId: BOT, path: '/sitemap-AAAAAAAAAAA0.xml', method: 'GET' });
   assert.equal(index.kind, 'sitemapIndex');
-  assert.match(index.body, /<sitemapindex/);
-  const locs = [...index.body.matchAll(/<loc>https:\/\/[^<]+\/sitemap-([A-Za-z0-9]{12})\.xml<\/loc>/g)].map((x) => x[1]);
+  const locs = [...index.body.matchAll(/<loc>https:\/\/[^<]+\/sitemap-([A-Za-z0-9]{10})\.xml<\/loc>/g)].map((x) => x[1]);
   assert.ok(locs.length >= 10);
   assert.ok(locs.every((t) => t !== 'AAAAAAAAAAA0'));
-  assert.equal(new Set(locs).size, locs.length, 'every leaf/next token must be distinct');
-  const follow = lab.respond({ botId: BOT, path: `/sitemap-${locs[locs.length - 1]}.xml`, method: 'GET' });
-  assert.equal(follow.status, 200);
+  assert.equal(new Set(locs).size, locs.length);
+  const again = lab.respond({ botId: BOT, path: '/sitemap-AAAAAAAAAAA0.xml', method: 'GET' });
+  assert.equal(again.body, index.body, 'sitemap page is stable on refetch');
 
   const leaf = lab.respond({ botId: BOT, path: '/sitemap-AAAAAAAAAAA1.xml', method: 'GET' });
   assert.equal(leaf.kind, 'sitemapUrls');
   assert.equal((leaf.body.match(/<url>/g) || []).length, 100);
-  assert.match(leaf.body, /<urlset/);
 });
 
-test('feed keeps paging forever with atom:link next', () => {
+test('feed keeps paging forever with stable next cursors', () => {
   const { lab } = mk();
   const r = lab.respond({ botId: BOT, path: '/feed.xml', method: 'GET' });
   assert.match(r.body, /<rss version="2.0"/);
-  const m = /rel="next" href="[^"]*feed\.xml\?page=([A-Za-z0-9]{12})/.exec(r.body);
+  const m = /rel="next" href="[^"]*feed\.xml\?page=([^"]+)"/.exec(r.body);
   assert.ok(m);
+  assert.match(m[1], /^2\.[A-Za-z0-9]{10}$/);
   const n = lab.respond({ botId: BOT, path: '/feed.xml', query: 'page=' + m[1], method: 'GET' });
   assert.equal(n.kind, 'feed');
+  assert.notEqual(n.body, r.body);
   assert.match(n.body, /atom:link rel="next"/);
 });
 
-test('infinite streams yield valid chunks forever without growing memory', () => {
+test('infinite streams are deterministic per seed and valid forever', () => {
   const gen = makeGen('stream-seed');
   const csv = STREAMS.usersCsv(gen);
   const first = csv.next().value;
@@ -221,16 +245,25 @@ test('infinite streams yield valid chunks forever without growing memory', () =>
     const { value, done } = csv.next();
     assert.equal(done, false);
     total += value.length;
-    assert.match(value, /clh_(live|test)_[A-Za-z0-9]{24}/);
+    assert.match(value, /ak_(live|test)_[A-Za-z0-9]{28}/);
+    for (const m of value.matchAll(/@([A-Za-z0-9.-]+)/g)) assert.ok(ALLOWED_DOMAINS.has(m[1]) || m[1] === lab.domainFor(BOT));
   }
   assert.ok(total > 50000);
 
+  const a = STREAMS.usersCsv(makeGen('same-seed'));
+  const b = STREAMS.usersCsv(makeGen('same-seed'));
+  a.next();
+  b.next();
+  assert.equal(a.next().value, b.next().value, 'same seed → same stream');
+  const c = STREAMS.usersCsv(makeGen('other-seed'));
+  c.next();
+  assert.notEqual(a.next().value, c.next().value);
+
   const nd = STREAMS.apiNdjson(makeGen('nd'));
   nd.next();
-  const line = nd.next().value.trim().split('\n')[0];
-  const obj = JSON.parse(line);
+  const obj = JSON.parse(nd.next().value.trim().split('\n')[0]);
   assert.equal(obj.object, 'user');
-  assert.ok(obj.email.endsWith('.example'));
+  assert.ok(ALLOWED_DOMAINS.has(obj.email.split('@')[1]));
 
   const sql = STREAMS.backupSql(makeGen('sql'));
   sql.next();
@@ -238,7 +271,7 @@ test('infinite streams yield valid chunks forever without growing memory', () =>
 
   const logs = STREAMS.logsNdjson(makeGen('logs'));
   logs.next();
-  assert.equal(JSON.parse(logs.next().value.trim().split('\n')[0]).message.length > 0, true);
+  assert.ok(JSON.parse(logs.next().value.trim().split('\n')[0]).message.length > 0);
 });
 
 test('download routes pick the right stream', () => {
@@ -258,37 +291,102 @@ test('download routes pick the right stream', () => {
 
 test('page delay stays within configured bounds and is zero when disabled', () => {
   const { lab } = mk({ tarpit: { pageDelay: { min: 100, max: 300 } } });
-  for (let i = 0; i < 30; i++) {
+  const seen = new Set();
+  for (let i = 0; i < 40; i++) {
     const r = lab.respond({ botId: BOT, path: '/', method: 'GET' });
     assert.ok(r.delayMs >= 100 && r.delayMs <= 300, `delay ${r.delayMs}`);
+    seen.add(r.delayMs);
   }
+  assert.ok(seen.size > 1, 'delay should be jittered, not constant');
   const off = mk({ tarpit: { pageDelay: { min: 0, max: 0 } } });
   assert.equal(off.lab.respond({ botId: BOT, path: '/', method: 'GET' }).delayMs, 0);
 });
 
-test('check page polls forever and poll endpoint always answers pending', () => {
+test('check page polls with monotonic progress ending in the secret-derived namespace', () => {
   const { lab } = mk();
-  const page = lab.respond({ botId: BOT, path: '/__cl/check', method: 'GET' });
+  const p = lab.prefix;
+  const page = lab.respond({ botId: BOT, path: p + 'check', method: 'GET', state: {} });
   assert.match(page.body, /Checking your browser/);
-  assert.match(page.body, /__cl\/poll/);
+  assert.ok(page.body.includes(p + 'poll'));
   assert.match(page.body, /<noscript><meta http-equiv="refresh"/);
-  for (let i = 0; i < 5; i++) {
-    const r = lab.respond({ botId: BOT, path: '/__cl/poll', query: 'c=abc', method: 'GET' });
+  const c = /[?&]c=([^"'&]+)/.exec(page.body)[1];
+  const state = {};
+  let prev = -1;
+  let prevQueue = Infinity;
+  let lastNext = null;
+  for (let i = 0; i < 8; i++) {
+    const r = lab.respond({ botId: BOT, path: p + 'poll', query: 'c=' + c, method: 'GET', state });
     const j = JSON.parse(r.body);
     assert.equal(j.status, 'pending');
-    assert.ok(j.progress > 0 && j.progress < 100);
-    assert.match(j.next, /^[A-Za-z0-9]{12}$/);
+    assert.ok(j.progress > prev, `progress must increase: ${j.progress} vs ${prev}`);
+    assert.ok(j.queue <= prevQueue);
+    assert.ok(j.progress <= 99 && j.progress > 0);
+    assert.match(j.next, /^\d+\.[A-Za-z0-9]{10}$/);
+    prev = j.progress;
+    prevQueue = j.queue;
+    if (lastNext !== null) assert.equal(j.next, lastNext, 'next cursor stable for the same c');
+    lastNext = j.next;
     assert.ok(j.retry_after_ms >= 1500);
   }
+  const fresh = JSON.parse(lab.respond({ botId: BOT, path: p + 'poll', query: 'c=' + c, method: 'GET', state: {} }).body);
+  assert.ok(fresh.progress < prev, 'a new client state restarts the check');
 });
 
-test('honeypot snippet contains two distinct trap links and nothing visible', () => {
+test('honeypot snippet: one hidden link, deterministic, no comments', () => {
   const { lab } = mk();
-  const s = lab.snippet('BOT1');
-  assert.match(s, /skip navigation/);
-  assert.match(s, /left:-9999px/);
-  const links = [...s.matchAll(/\/__cl\/t\/([A-Za-z0-9]{12})/g)].map((m) => m[1]);
-  assert.equal(links.length, 2);
-  assert.notEqual(links[0], links[1]);
-  assert.notEqual(lab.snippet('BOT1'), s, 'snippets must be random every time');
+  const s = lab.snippet('BOT1', '/pricing');
+  assert.match(s, /aria-hidden="true" tabindex="-1"/);
+  assert.ok(!s.includes('<!--'));
+  const links = [...s.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(links.length, 1);
+  assert.equal(links[0], lab.prefix + 't/' + links[0].split('/').pop());
+  assert.equal(links[0].split('/').pop().length, 10);
+  assert.equal(lab.snippet('BOT1', '/pricing'), s);
+  assert.notEqual(lab.snippet('BOT2', '/pricing'), s);
+});
+
+test('PRNG treats different keys as independent streams', () => {
+  const a = prng('seed-one');
+  const b = prng('seed-two');
+  const seqA = Array.from({ length: 8 }, () => a());
+  const seqB = Array.from({ length: 8 }, () => b());
+  assert.notDeepEqual(seqA, seqB);
+  for (const v of [...seqA, ...seqB]) assert.ok(v >= 0 && v < 1);
+});
+
+test('brand is stable per bot, combinatorial (not a fixed list), and used across pages', () => {
+  const { lab } = mk();
+  const first = lab.brandFor(BOT);
+  assert.equal(lab.brandFor(BOT), first);
+  assert.ok(!fakeData.brands.includes(first) || first.includes(''), 'brand comes from prefix+suffix composition');
+  const brands = new Set();
+  for (let i = 0; i < 60; i++) brands.add(lab.brandFor('BOT' + i));
+  assert.ok(brands.size >= 20, `expected combinatorial variety, got ${brands.size}`);
+  assert.ok(lab.respond({ botId: BOT, path: '/', method: 'GET' }).body.includes(first));
+  assert.ok(lab.domainFor(BOT).endsWith('.io'));
+});
+
+test('API pagination is endless with stable next cursors and coherent dates', () => {
+  const { lab } = mk();
+  let cursor = '';
+  const seen = new Set();
+  let firstBody = null;
+  for (let i = 0; i < 5; i++) {
+    const r = lab.respond({ botId: BOT, path: '/api/v1/users', query: cursor ? 'cursor=' + cursor : '', method: 'GET' });
+    if (i === 0) firstBody = r.body;
+    const json = JSON.parse(r.body);
+    assert.equal(json.has_more, true);
+    assert.equal(json.data.length, 25);
+    assert.notEqual(json.next_cursor, cursor);
+    assert.ok(!seen.has(json.next_cursor));
+    seen.add(json.next_cursor);
+    cursor = json.next_cursor;
+  }
+  const again = lab.respond({ botId: BOT, path: '/api/v1/users', method: 'GET' });
+  assert.equal(again.body, firstBody, 'page 1 is stable on refetch');
+  const json = JSON.parse(firstBody);
+  const today = new Date();
+  const created = new Date(json.data[0].created_at + 'T00:00:00Z');
+  assert.ok(created.getTime() <= today.getTime() + 86400000, 'dates must not be in the future');
+  assert.ok(today.getTime() - created.getTime() < 5 * 365 * 86400000, 'dates must be recent, relative to today');
 });

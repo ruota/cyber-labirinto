@@ -64,7 +64,7 @@ test('tarpit decision carries a fake page, block carries retry-after and no page
   assert.ok(tarpit.page);
   assert.equal(tarpit.page.status, 200);
   assert.match(tarpit.page.body, /<html/i);
-  assert.ok(tarpit.page.body.includes('/__cl/t/'));
+  assert.ok(tarpit.page.body.includes(engine.cfg.trapPrefix + 't/'));
 
   let blocked;
   for (let i = 0; i < 4 && !blocked; i++) {
@@ -176,9 +176,9 @@ test('AI crawlers are a distinct signal and never treated as good bots', () => {
   assert.equal(bing.action, 'pass');
 });
 
-test('trap namespace and honeytoken credentials are decisive signals', () => {
+test('trap namespace and legacy clh_ credentials are decisive signals', () => {
   const { engine, human } = make();
-  const trap = engine.inspect(human({ path: '/__cl/t/abcDEF123456' }));
+  const trap = engine.inspect(human({ path: engine.cfg.trapPrefix + 't/abcDEF123456' }));
   assert.ok(trap.reasons.some((r) => r.id === 'honeytoken.trap' && r.weight === 80));
   assert.equal(trap.action, 'tarpit');
 
@@ -189,6 +189,34 @@ test('trap namespace and honeytoken credentials are decisive signals', () => {
   const header = engine.inspect(human({ ip: '203.0.113.56', path: '/api/v1/me', headers: { ...HUMAN_HEADERS, authorization: 'Bearer clh_test_0123456789abcdef' } }));
   assert.ok(header.reasons.some((r) => r.id === 'credential.reuse'));
   assert.equal(header.action, 'block');
+});
+
+test('issued credentials are realistic (no marker) and reuse is detected via the registry', () => {
+  const { engine, human } = make();
+  const page = engine.labyrinth.respond({ botId: 'MAZE-BOT-0001', path: '/.env', method: 'GET', state: {} });
+  assert.ok(!/clh_/.test(page.body), 'issued secrets must not carry a marker');
+  const dbPassword = /DB_PASSWORD=([^\s]+)/.exec(page.body)[1];
+  const awsSecret = /AWS_SECRET_ACCESS_KEY=([^\s]+)/.exec(page.body)[1];
+  const stripeKey = /STRIPE_KEY=([^\s]+)/.exec(page.body)[1];
+  assert.ok(dbPassword.length >= 20 && !dbPassword.includes('='));
+  assert.ok(awsSecret.length >= 30);
+  assert.match(stripeKey, /^sk_live_[A-Za-z0-9]{24}$/);
+  assert.ok(engine.metrics().issuedCredentials >= 4);
+
+  // A bot that tries the stolen DB password against a real endpoint is blocked.
+  const reuse = engine.inspect(human({ ip: '203.0.113.70', path: '/api/v1/db', headers: { ...HUMAN_HEADERS, authorization: 'Bearer ' + dbPassword } }));
+  assert.ok(reuse.reasons.some((r) => r.id === 'credential.reuse'));
+  assert.equal(reuse.action, 'block');
+
+  // Same for a query parameter and an x-api-key header carrying the AWS secret.
+  const reuse2 = engine.inspect(human({ ip: '203.0.113.71', path: '/api/v1/aws', query: 'secret=' + encodeURIComponent(awsSecret) }));
+  assert.ok(reuse2.reasons.some((r) => r.id === 'credential.reuse'));
+
+  // A random credential that was never issued is not a honeytoken.
+  const random = make();
+  const clean = random.engine.inspect(random.human({ ip: '203.0.113.72', path: '/api/v1/me', headers: { ...HUMAN_HEADERS, authorization: 'Bearer ' + ['sk', 'live', 'Z'.repeat(24)].join('_') } }));
+  assert.ok(!clean.reasons.some((r) => r.id === 'credential.reuse'));
+  assert.equal(clean.action, 'pass');
 });
 
 test('allowlist, ignorePaths and protectPaths are respected', () => {
@@ -293,7 +321,7 @@ test('blockMode blackhole serves an endless fake check page instead of 429', () 
   assert.equal(d.mode, 'blackhole');
   assert.ok(d.page);
   assert.match(d.page.body, /Checking your browser/);
-  assert.match(d.page.body, /__cl\/poll/);
+  assert.ok(d.page.body.includes(engine.cfg.trapPrefix + 'poll'));
 });
 
 test('blockMode tarpit keeps serving maze pages for blocked bots instead of 429', () => {

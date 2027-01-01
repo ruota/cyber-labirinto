@@ -9,8 +9,9 @@ properties you should keep enabled.
 - Opportunistic scrapers, content harvesters, LLM-training crawlers that ignore
   `robots.txt`, vulnerability scanners (`.env`, `.git`, `wp-login`, …), credential
   stuffing using previously leaked secrets, naive API enumerators.
-- Bots that reuse credentials harvested from the labyrinth's `.env` or fake API
-  keys (`clh_` marker) — detected on first reuse.
+- Bots that reuse credentials harvested from the labyrinth's `.env`, API keys,
+  cloud secrets or DB/JWT/SMTP passwords — realistic-looking, unmarked values
+  registered in a bounded honeytoken registry; detected on first reuse.
 - Wasting a bot's time and quota with believable fake data so scraped datasets
   are polluted and the bot keeps retrying the maze instead of your app.
 
@@ -46,7 +47,7 @@ properties you should keep enabled.
 | Bounded time | per-connection `maxDurationMs`; page delay bounded; block duration capped at `blockMaxMs` |
 | Fail-open | adapter catches errors and forwards the request; injector restores original stream on any problem |
 | No raw PII by default | events contain `botId` (keyed hash), not the IP; set `includeIp: true` to opt in |
-| Fake data only | emails use `.example`, IPs use RFC 5737 ranges, card numbers are fake (`4242…`), credentials are syntactically fake |
+| Fake data only | emails use fictional or consumer domains (no email is ever sent), IPs use RFC 5737 ranges, card numbers are fake (`4242…`), credentials are synthetic and never valid |
 | No outbound amplification | the tarpit never sends more than the configured budget; webhooks are bounded and signed |
 | No hidden persistence | nothing is written except optional `logFile`; records expire after `ttlMs` |
 | Humans can be excluded | `allow`, `ignorePaths`, `protectPaths`, `mode: 'monitor'`, `allowVerifiedBots` |
@@ -61,24 +62,40 @@ properties you should keep enabled.
 - Webhook payloads are signed with HMAC-SHA256; verify the
   `x-cyber-labirinto-signature` header before trusting them.
 
-## Rand storm / seed inference
+## Seed inference and fingerprinting
 
-All client-visible content is generated from OS entropy per request. Trap links,
-cursors and sitemap tokens are random base62 strings (unbiased sampling from
-`crypto.getRandomValues`, `secrets` in Python). There is no seed, counter or
-server-side map to reverse. The fake brand is derived from the opaque `botId`
-and is not exposed in a reversible way.
+Client-visible content comes from a PRNG keyed by `(secret, opaque botId, URL,
+cursor)`. The secret is 128 bits of OS entropy per deployment (set it explicitly
+for multi-instance consistency); the bot never sees the secret or its own
+`botId`. Refetching a URL returns the same page and pagination stays coherent,
+so the maze behaves like a real app. The PRNG is not a cryptographic cipher: it
+is deception, not a confidentiality boundary. Timing is jittered, `Server`
+headers are left untouched unless `serverHeader` is set, and the trap namespace
+is secret-derived.
+
+Known remaining tells (honest list): a bot that already knows this
+implementation can still look for the *shape* of the hidden anchor, for polls
+that never complete, for synthetic names/companies, or simply avoid invisible
+links and stay under thresholds. Fresh per-request randomness was deliberately
+removed because it was a stronger tell than determinism. `identityCookie: true`
+adds a first-party cookie so IP rotation with a shared cookie jar does not reset
+the score; it is opt-in for privacy reasons and sets `HttpOnly; SameSite=Lax`.
 
 ## Honeytoken design
 
 - Invisible trap links are injected into real HTML responses only when
   `injectHoneypots` is on (default) and the response is small, uncompressed and
-  HTML. They are hidden off-screen, `aria-hidden`, `tabindex="-1"`,
-  `rel="nofollow"` so humans and screen readers do not follow them.
-- Any request to `/__cl/…` is treated as a bot signal; `clh_`-prefixed strings in
-  URL, query, Authorization, Cookie, X-Api-Key or Referer are treated as
-  honeytoken reuse (weight 150 → immediate block).
-- The prefix `clh_` is reserved: never issue real credentials with that prefix.
+  HTML. Markup varies per bot/page (text, style, `rel`); links are hidden
+  off-screen, `aria-hidden`, `tabindex="-1"`, `rel="nofollow"` so humans and
+  screen readers do not follow them. There is no comment or class signature.
+- The trap namespace is derived from the deployment secret by default
+  (`/_xxxxx/`), configurable via `trapPrefix`. Any request under it is a bot
+  signal (weight 80).
+- Credentials issued by the maze are realistic and **unmarked**; reuse is
+  detected through the bounded registry (`credential.reuse`, weight 150 →
+  immediate block) wherever a token appears: Authorization, X-Api-Key, cookies,
+  query values, path segments. Legacy `clh_` tokens are also matched by the
+  detector; keep `clh_` reserved if you use that convention yourself.
 
 ## Reporting a vulnerability
 

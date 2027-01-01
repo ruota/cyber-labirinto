@@ -45,7 +45,7 @@ test('Express: middleware protects routes, humans work, bots get the maze', asyn
   const human = await request(port, '/pricing', HUMAN_HEADERS);
   assert.equal(human.status, 200);
   assert.match(human.body, /REAL APP/);
-  assert.match(human.body, /\/__cl\/t\/[A-Za-z0-9]{12}/);
+  assert.match(human.body, /\/_[A-Za-z0-9]{5}\/t\/[A-Za-z0-9]{10}/);
 
   const results = [];
   for (let i = 0; i < 8; i++) {
@@ -54,7 +54,7 @@ test('Express: middleware protects routes, humans work, bots get the maze', asyn
     if (r.status === 429) break;
   }
   assert.match(results[0].body, /REAL APP/, 'first request only monitored');
-  const fake = results.find((r) => !r.body.includes('REAL APP') && /\/__cl\/t\//.test(r.body));
+  const fake = results.find((r) => !r.body.includes('REAL APP') && /\/_[A-Za-z0-9]{5}\/t\//.test(r.body));
   assert.ok(fake, 'expected a labyrinth page');
   assert.ok(results.some((r) => r.status === 429));
 });
@@ -73,7 +73,7 @@ test('Fastify: plugin hooks onRequest and hijacks tarpitted requests', async (t)
   const human = await request(port, '/pricing', HUMAN_HEADERS);
   assert.equal(human.status, 200);
   assert.match(human.body, /REAL APP/);
-  assert.match(human.body, /\/__cl\/t\/[A-Za-z0-9]{12}/);
+  assert.match(human.body, /\/_[A-Za-z0-9]{5}\/t\/[A-Za-z0-9]{10}/);
 
   const results = [];
   for (let i = 0; i < 8; i++) {
@@ -82,7 +82,7 @@ test('Fastify: plugin hooks onRequest and hijacks tarpitted requests', async (t)
     if (r.status === 429) break;
   }
   assert.match(results[0].body, /REAL APP/);
-  const fake = results.find((r) => !r.body.includes('REAL APP') && /\/__cl\/t\//.test(r.body));
+  const fake = results.find((r) => !r.body.includes('REAL APP') && /\/_[A-Za-z0-9]{5}\/t\//.test(r.body));
   assert.ok(fake, 'expected a labyrinth page from fastify plugin');
   assert.ok(results.some((r) => r.status === 429));
 });

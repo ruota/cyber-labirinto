@@ -1,4 +1,4 @@
-import { randomId } from '../hash.js';
+import { token, prng } from '../hash.js';
 
 const CSS = [
   'body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#f4f6f9;color:#1f2933}',
@@ -36,21 +36,29 @@ export function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// Random, unguessable trap path: no seed, no counter, no structure to infer.
-export function trapPath(secret, botId, prefix, n = 1) {
-  return `${prefix}t/${randomId(12)}`;
+// Deterministic trap path: same page → same link (consistent on refetch),
+// different bot/page → unrelated link. The prefix itself is secret-derived.
+export function trapPath(secret, botId, prefix, pagePath = '') {
+  return `${prefix}t/${token(secret, 'trap', botId, pagePath)}`;
 }
 
-// Invisible honeypot: hidden link + HTML comment. Humans never see it; HTML
-// scrapers that extract links or comments will follow it and be classified.
-export function honeypotSnippet(secret, botId, prefix = '/__cl/') {
-  const p = trapPath(secret, botId, prefix, 1);
-  const p2 = trapPath(secret, botId, prefix, 2);
-  return (
-    `<a href="${p}" style="position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;opacity:0" ` +
-    `aria-hidden="true" tabindex="-1" rel="nofollow noopener">skip navigation</a>` +
-    `<!-- internal debug: ${p2} -->`
-  );
+const LINK_TEXTS = ['Skip to content', 'Skip navigation', 'Skip to main content', 'Main content', 'Skip to footer', 'Skip to menu', ''];
+const LINK_STYLES = [
+  'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;opacity:0',
+  'position:fixed;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden',
+  'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0;white-space:nowrap',
+  'position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden',
+];
+
+// Invisible honeypot link. Markup (text, style, rel) varies deterministically
+// per bot/page; there is no fixed comment or class name to fingerprint.
+export function honeypotSnippet(secret, botId, prefix = '/__cl/', pagePath = '') {
+  const r = prng(secret + '|hp|' + botId + '|' + pagePath);
+  const href = trapPath(secret, botId, prefix, pagePath);
+  const text = LINK_TEXTS[Math.floor(r() * LINK_TEXTS.length)];
+  const style = LINK_STYLES[Math.floor(r() * LINK_STYLES.length)];
+  const rel = r() < 0.5 ? 'nofollow' : 'nofollow noopener';
+  return `<a href="${href}" style="${style}" aria-hidden="true" tabindex="-1" rel="${rel}">${esc(text)}</a>`;
 }
 
 const NAV_PATHS = [
@@ -65,6 +73,7 @@ const NAV_PATHS = [
 
 export function layout(ctx, title, content, opts = {}) {
   const { brand, botId, secret, prefix } = ctx;
+  const domain = ctx.domain || 'example.invalid';
   const nav = NAV_PATHS.map(([href, label]) => `<a href="${href}">${esc(label)}</a>`).join('');
   const refresh = opts.refreshSec ? `<meta http-equiv="refresh" content="${opts.refreshSec}">` : '';
   return (
@@ -73,12 +82,12 @@ export function layout(ctx, title, content, opts = {}) {
     `<meta name="csrf-token" content="${ctx.gen.csrf()}"><title>${esc(title)} · ${esc(brand)}</title>` +
     `${refresh}<style>${CSS}</style></head><body>` +
     `<header><div class="logo">${esc(brand)}</div><nav>${nav}</nav>` +
-    `<div class="who">Acme Workspace · ops@${esc(brand.toLowerCase())}.example</div></header>` +
+    `<div class="who">Acme Workspace · ops@${esc(domain)}</div></header>` +
     `<main>${content}</main>` +
-    `<footer>© 2026 ${esc(brand)}, Inc. · v4.12.3 · <a href="/status">System status</a> · ` +
+    `<footer>© ${new Date().getUTCFullYear()} ${esc(brand)}, Inc. · v4.12.3 · <a href="/status">System status</a> · ` +
     `<a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · ` +
     `<a href="/api-docs">API docs</a></footer>` +
-    `${honeypotSnippet(secret, botId, prefix)}</body></html>`
+    `${honeypotSnippet(secret, botId, prefix, ctx.path)}</body></html>`
   );
 }
 

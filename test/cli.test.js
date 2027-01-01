@@ -129,7 +129,7 @@ test('cli proxy: starts from flags, exposes health, traps curl and blocks it', a
   const human = await request(cli.port, '/pricing', { headers: HUMAN_HEADERS });
   assert.equal(human.status, 200);
   assert.match(human.body, /UPSTREAM REAL/);
-  assert.match(human.body, /\/__cl\/t\//);
+  assert.match(human.body, /\/_[A-Za-z0-9]{5}\/t\//);
 
   const statuses = [];
   let fake = null;

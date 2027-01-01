@@ -44,15 +44,16 @@ Out of scope:
 - The fact that a sophisticated bot with a real browser and residential IPs can
   stay below heuristic thresholds (documented limitation, see
   [docs/threat-model.md](docs/threat-model.md)).
-- Fake data being fake (it is the point). Emails use `.example` domains and IPs
-  use RFC 5737 ranges on purpose.
+- Fake data being fake (it is the point). Emails use fictional/consumer domains
+  from `rules/fake_data.json` and IPs use RFC 5737 ranges on purpose; no email is
+  ever sent.
 - Missing features or tuning advice — use issues/Discussions for those.
 - Vulnerabilities in third-party devDependencies used only for tests
   (`express`, `fastify`).
 
 ## Hardening checklist for operators
 
-- Set a strong, stable `secret` via environment variable.
+- Set a strong, stable `secret` via environment variable (keys page content, cursors, trap namespace, honeytoken registry).
 - Configure `trustProxy` to match your actual proxy chain — do not trust
   client-supplied `X-Forwarded-For` when not behind a proxy.
 - Start in `mode: 'monitor'`, review events, then `enforce`.
@@ -60,6 +61,6 @@ Out of scope:
   `maxDurationMs`, `maxBytesPerStream`, `maxEntries`) at sane values.
 - Keep `metricsToken` set if you expose the proxy metrics endpoint.
 - Verify webhook signatures with your `webhook.secret`.
-- Never issue real credentials with the reserved `clh_` prefix.
+- Never issue real credentials that look like the maze's generated secrets; the legacy `clh_` prefix remains reserved and flagged.
 - Do not expose the store or raw events to untrusted parties; they contain
   client UA snippets and hashed identities (and raw IPs only if `includeIp`).

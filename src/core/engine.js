@@ -6,7 +6,7 @@ import { Detector, pathHash } from './detector.js';
 import { decide } from './policy.js';
 import { BoundedStore } from './store.js';
 import { Labyrinth } from './labyrinth/index.js';
-import { token } from './hash.js';
+import { token, randomId } from './hash.js';
 
 const EVENT_THROTTLE_MS = 5000;
 
@@ -14,7 +14,11 @@ export class Engine {
   constructor(userConfig = {}) {
     this.cfg = resolveConfig(userConfig);
     this.detector = new Detector(this.cfg.rules);
-    this.labyrinth = new Labyrinth(this.cfg);
+    this.labyrinth = new Labyrinth(this.cfg, { onSecret: (value) => this.registerSecret(value) });
+    this.secretStore = new BoundedStore({
+      maxEntries: 100000, ttlMs: 86400000, sweepIntervalMs: 60000, now: this.cfg.now,
+    });
+    this.sidRe = new RegExp('(?:^|;\\s*)' + this.cfg.identityCookieName + '=([A-Za-z0-9]{16,40})');
     this.store = new BoundedStore({
       maxEntries: this.cfg.maxEntries,
       ttlMs: this.cfg.ttlMs,
@@ -30,8 +34,58 @@ export class Engine {
     this.onEvent = typeof this.cfg.onEvent === 'function' ? this.cfg.onEvent : null;
   }
 
-  botId(info) {
+  botId(info, sid = null) {
+    if (sid) return token(this.cfg.secret, 'bot', 'sid', sid);
     return token(this.cfg.secret, 'bot', info.ip || '', info.ua || '');
+  }
+
+  // Credentials handed out by the maze (realistic-looking API keys, DB
+  // passwords, AWS secrets, ...) are hashed into a bounded registry. If any
+  // client later presents one anywhere in the request, it is a honeytoken hit.
+  registerSecret(value) {
+    if (typeof value !== 'string' || value.length < 12) return;
+    this.secretStore.set(token(this.cfg.secret, 'cred', value), 1);
+  }
+
+  findIssuedCredential(info) {
+    const h = info.headers || {};
+    const candidates = [];
+    const push = (v) => {
+      if (typeof v !== 'string') return;
+      const t = v.trim();
+      if (t.length >= 12 && t.length <= 200) candidates.push(t);
+    };
+    if (h.authorization) {
+      const a = String(h.authorization);
+      push(a);
+      const sp = a.indexOf(' ');
+      if (sp !== -1) push(a.slice(sp + 1));
+    }
+    push(h['x-api-key']);
+    if (h.cookie) {
+      for (const part of String(h.cookie).split(';')) {
+        const eq = part.indexOf('=');
+        if (eq !== -1) push(part.slice(eq + 1));
+      }
+    }
+    if (info.query) {
+      for (const part of String(info.query).split('&')) {
+        const eq = part.indexOf('=');
+        const raw = eq === -1 ? '' : part.slice(eq + 1);
+        if (raw) {
+          try { push(decodeURIComponent(raw)); } catch { /* keep raw */ }
+          push(raw);
+        }
+      }
+    }
+    for (const seg of String(info.path || '').split('/')) push(seg);
+    let checked = 0;
+    for (const cand of candidates) {
+      if (checked++ >= 40) break;
+      if (cand === this.cfg.identityCookieName) continue;
+      if (this.secretStore.get(token(this.cfg.secret, 'cred', cand))) return true;
+    }
+    return false;
   }
 
   newRecord(now) {
@@ -55,7 +109,13 @@ export class Engine {
       headers,
       ua: rawInfo.ua !== undefined ? rawInfo.ua : (headers['user-agent'] || ''),
     };
-    const botId = this.botId(info);
+    let sid = null;
+    if (cfg.identityCookie && headers.cookie) {
+      const m = this.sidRe.exec(String(headers.cookie));
+      if (m) sid = m[1];
+    }
+    const issueSid = cfg.identityCookie && !sid ? randomId(24) : null;
+    const botId = this.botId(info, sid);
     this.counters.requests++;
 
     // allowlist hook: bypass everything (API partners, synthetic monitors, ...)
@@ -69,7 +129,7 @@ export class Engine {
       }
     }
 
-    const isTrap = info.path.startsWith(cfg.trapPrefix || '/__cl/');
+    const isTrap = info.path.startsWith(cfg.trapPrefix);
     if (!isTrap) {
       if (cfg.ignorePaths && cfg.ignorePaths.some((p) => info.path.startsWith(p))) {
         this.counters.ignored++;
@@ -114,11 +174,14 @@ export class Engine {
     }
 
     // --- detection + decayed scoring ---
-    const res = this.detector.inspect(info, rec, cfg);
-    if (res.hard) {
-      if (res.reasons[0].id === 'credential.reuse') this.counters.honeytokens++;
-      else this.counters.honeytokens++;
+    let res;
+    if (this.findIssuedCredential(info)) {
+      const w = cfg.rules.weights.credentialReuse;
+      res = { delta: w, reasons: [{ id: 'credential.reuse', weight: w }], hard: true, via: 'registry' };
+    } else {
+      res = this.detector.inspect(info, rec, cfg);
     }
+    if (res.hard) this.counters.honeytokens++;
     if (res.reasons.some((r) => r.id.startsWith('path.') && r.weight >= 30)) this.counters.probes++;
 
     const dt = Math.max(0, now - rec.lastScoreAt);
@@ -141,7 +204,7 @@ export class Engine {
       this.counters.tarpit++;
       this.emit('tarpit', botId, rec, info, score, res.reasons);
       this.store.set(botId, rec);
-      const page = this.labyrinth.respond({ botId, path: info.path, query: info.query, method: info.method });
+      const page = this.labyrinth.respond({ botId, path: info.path, query: info.query, method: info.method, state: rec.maze || (rec.maze = {}) });
       return { action: 'tarpit', botId, score, reasons: res.reasons, page, inject: false };
     }
 
@@ -152,12 +215,12 @@ export class Engine {
       this.counters.monitor++;
       if (score >= cfg.thresholds.suspect) this.emit('monitor', botId, rec, info, score, res.reasons);
       this.store.set(botId, rec);
-      return { action: 'monitor', botId, score, reasons: res.reasons, shadowWouldBe: dec.wouldBe, inject: !!cfg.injectHoneypots };
+      return { action: 'monitor', botId, score, reasons: res.reasons, shadowWouldBe: dec.wouldBe, inject: !!cfg.injectHoneypots, issueSid };
     }
 
     this.counters.pass++;
     this.store.set(botId, rec);
-    return { action: 'pass', botId, score, reasons: res.reasons, goodBot: res.goodBot, inject: !!cfg.injectHoneypots };
+    return { action: 'pass', botId, score, reasons: res.reasons, goodBot: res.goodBot, inject: !!cfg.injectHoneypots, issueSid };
   }
 
   blockResult(botId, rec, info, score, reasons, dec) {
@@ -171,9 +234,9 @@ export class Engine {
       mode,
     };
     if (mode === 'blackhole') {
-      out.page = this.labyrinth.respond({ botId, path: '/__cl/check', query: '', method: 'GET' });
+      out.page = this.labyrinth.respond({ botId, path: cfg.trapPrefix + 'check', query: '', method: 'GET', state: rec.maze || (rec.maze = {}) });
     } else if (mode === 'tarpit') {
-      out.page = this.labyrinth.respond({ botId, path: info.path, query: info.query, method: info.method });
+      out.page = this.labyrinth.respond({ botId, path: info.path, query: info.query, method: info.method, state: rec.maze || (rec.maze = {}) });
     }
     return out;
   }
@@ -210,15 +273,16 @@ export class Engine {
     }
   }
 
-  snippetFor(botId) {
-    return this.labyrinth.snippet(botId);
+  snippetFor(botId, path = '') {
+    return this.labyrinth.snippet(botId, path);
   }
 
   metrics() {
-    return { ...this.counters, store: this.store.stats() };
+    return { ...this.counters, store: this.store.stats(), issuedCredentials: this.secretStore.size };
   }
 
   close() {
     this.store.close();
+    this.secretStore.close();
   }
 }

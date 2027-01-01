@@ -9,7 +9,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 
 from cyberlabirinto import Labirinto, LabirintoASGIMiddleware, LabirintoWSGIMiddleware  # noqa: E402
-from cyberlabirinto.labyrinth import DATA, RULES, honeypot_snippet, render, stream_chunks  # noqa: E402
+from cyberlabirinto.hash import token as _token  # noqa: E402
+from cyberlabirinto.labyrinth import DATA, RULES, stream_chunks  # noqa: E402
+
+PREFIX = "/_" + _token("py-test", "trapPrefix")[:5] + "/"
+TRAP = PREFIX + "t/"
 
 
 HUMAN_HEADERS = {
@@ -65,7 +69,7 @@ def test_tarpit_carries_fake_page_and_block_has_retry_after():
     assert d["action"] == "tarpit"
     page = d["page"]
     assert page["status"] == 200
-    assert "/__cl/t/" in page["body"]
+    assert TRAP in page["body"]
     assert "Customers" in page["body"]
     b = None
     for _ in range(4):
@@ -82,7 +86,7 @@ def test_tarpit_carries_fake_page_and_block_has_retry_after():
 
 def test_trap_and_honeytoken_credentials():
     lab, _ = make()
-    trap = lab.inspect(ip="203.0.113.5", path="/__cl/t/abcDEF123456", method="GET", headers=HUMAN_HEADERS)
+    trap = lab.inspect(ip="203.0.113.5", path=PREFIX + "t/abcDEF123456", method="GET", headers=HUMAN_HEADERS)
     assert any(r["id"] == "honeytoken.trap" and r["weight"] == 80 for r in trap["reasons"])
     assert trap["action"] == "tarpit"
 
@@ -139,38 +143,52 @@ def test_store_is_bounded_and_expires():
     assert lab._get("a", 1200.0) is None
 
 
-def test_pages_are_random_and_use_reserved_domains():
+def _page(lab, bot, path, query="", method="GET", rec=None):
+    rec = rec if rec is not None else {"maze": {}}
+    return lab._render_page(bot, {"path": path, "method": method, "query": query}, rec)
+
+
+def test_pages_are_stable_per_url_and_differ_by_bot():
     lab, _ = make()
-    brand = "NimbusOps"
-    a = render("/admin/users", "GET", "", brand)
-    b = render("/admin/users", "GET", "", brand)
-    assert a["body"] != b["body"]
-    assert a["body"].count("/__cl/t/") >= 1
-    assert "skip navigation" in a["body"]
-    for body in (a["body"], b["body"]):
-        assert "@" in body
-        for token in body.split("@"):
-            pass
-    env_page = render("/.env", "GET", "", brand)
-    assert "DB_PASSWORD=clh_sk_live_" in env_page["body"]
+    a = _page(lab, "BOT-A", "/admin/users")
+    b = _page(lab, "BOT-A", "/admin/users")
+    c = _page(lab, "BOT-B", "/admin/users")
+    assert a["body"] == b["body"], "same URL must be stable on refetch"
+    assert a["body"] != c["body"]
+    assert TRAP in a["body"]
+    assert "Skip" in a["body"] or "Main content" in a["body"] or 'aria-hidden="true"' in a["body"]
+    assert "clh_" not in a["body"] and "clh_" not in _page(lab, "BOT-A", "/.env")["body"]
+    env_page = _page(lab, "BOT-A", "/.env")
+    assert "DB_PASSWORD=" in env_page["body"]
     assert "AWS_ACCESS_KEY_ID=AKIA" in env_page["body"]
-    api = json.loads(render("/api/v1/users", "GET", "", brand)["body"])
+    assert "STRIPE_KEY=sk_live_" in env_page["body"]
+    api = json.loads(_page(lab, "BOT-A", "/api/v1/users")["body"])
     assert api["has_more"] is True and len(api["data"]) == 25
-    assert all(u["email"].endswith(".example") for u in api["data"])
-    assert api["next_cursor"] != render("/api/v1/users", "GET", "", brand)["body"]
+    allowed = set(DATA["domains"]) | set(DATA["consumerDomains"]) | {lab.domain_for("BOT-A")}
+    for u in api["data"]:
+        assert u["email"].split("@")[1] in allowed
+    assert api["next_cursor"].startswith("2.")
+    # same page 1 twice gives the same first user
+    assert json.loads(_page(lab, "BOT-A", "/api/v1/users")["body"])["data"][0]["id"] == api["data"][0]["id"]
 
 
 def test_honeypot_snippet_and_streams():
-    s = honeypot_snippet()
-    assert s.count("/__cl/t/") == 2
-    assert "left:-9999px" in s
-    g = stream_chunks("users_csv")
+    lab, _ = make()
+    s = lab.snippet("BOT-X", "/pricing")
+    assert s.count('href="') == 1
+    assert 'aria-hidden="true" tabindex="-1"' in s
+    assert "<!--" not in s
+    assert TRAP in s
+    assert lab.snippet("BOT-X", "/pricing") == s
+    assert lab.snippet("BOT-Y", "/pricing") != s
+    g = stream_chunks("users_csv", seed="stream")
     assert next(g).startswith("id,email,name")
     chunk = next(g)
-    assert "clh_" in chunk and ".example" in chunk
-    g2 = stream_chunks("api_ndjson")
+    assert "ak_" in chunk and ".example" not in chunk
+    g2 = stream_chunks("api_ndjson", seed="stream")
     obj = json.loads(next(g2).splitlines()[0])
-    assert obj["object"] == "user" and obj["email"].endswith(".example")
+    assert obj["object"] == "user"
+    assert obj["email"].split("@")[1] in set(DATA["domains"]) | set(DATA["consumerDomains"])
 
 
 def test_rules_and_fake_data_are_shared_with_the_js_core():
@@ -243,7 +261,7 @@ def test_asgi_human_passes_and_gets_honeypot_injected():
     assert status_of(sent) == 200
     body = body_of(sent).decode()
     assert "REAL APP" in body
-    assert "/__cl/t/" in body and "left:-9999px" in body
+    assert TRAP in body and 'aria-hidden="true" tabindex="-1"' in body
     start_headers = dict((k.decode(), v.decode()) for k, v in next(m for m in sent if m["type"] == "http.response.start")["headers"])
     assert int(start_headers["content-length"]) == len(body_of(sent))
 
@@ -258,7 +276,7 @@ def test_asgi_bot_gets_maze_then_429():
         bodies.append(body_of(sent))
     assert statuses[0] == 200 and b"REAL APP" in bodies[0]
     assert 429 in statuses
-    fake = [b for b in bodies if b"REAL APP" not in b and b"/__cl/t/" in b]
+    fake = [b for b in bodies if b"REAL APP" not in b and TRAP.encode() in b]
     assert fake, "expected a maze page"
     assert b"Customers" in fake[0]
     sent429 = asyncio.run(run_asgi(mw, asgi_scope("/admin/users", CURL, ip="198.51.100.7")))
@@ -282,7 +300,7 @@ def test_asgi_stream_is_capped_and_paced():
     body = body_of(sent)
     assert 50 < len(body) <= 320
     assert body.startswith(b"id,email,name")
-    assert b"clh_" in body
+    assert b"ak_" in body
 
 
 def test_asgi_blackhole_mode_and_trap_link():
@@ -293,9 +311,9 @@ def test_asgi_blackhole_mode_and_trap_link():
         sent = asyncio.run(run_asgi(mw, asgi_scope("/api/data", CURL, ip="198.51.100.9")))
     assert status_of(sent) == 200
     body = body_of(sent)
-    assert b"Checking your browser" in body and b"__cl/poll" in body
+    assert b"Checking your browser" in body and (PREFIX + "poll").encode() in body
 
-    trap = asyncio.run(run_asgi(mw, asgi_scope("/__cl/t/abc", HUMAN_HEADERS, ip="203.0.113.5")))
+    trap = asyncio.run(run_asgi(mw, asgi_scope(PREFIX + "t/abc", HUMAN_HEADERS, ip="203.0.113.5")))
     assert status_of(trap) == 200
     assert b"Checking your browser" in body_of(trap)
 
@@ -350,7 +368,7 @@ def test_wsgi_human_bot_and_stream():
         status, headers, body = call_wsgi(mw, wsgi_environ("/admin/users", CURL, ip="198.51.100.7"))
         statuses.append(status)
         if status == 200 and b"REAL APP" not in body:
-            assert b"/__cl/t/" in body
+            assert TRAP.encode() in body
         if status == 429:
             assert int(headers["retry-after"]) >= 1
     assert 429 in statuses

@@ -16,6 +16,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 
 from cyberlabirinto import Labirinto, LabirintoASGIMiddleware, LabirintoWSGIMiddleware  # noqa: E402
+from cyberlabirinto.hash import token as _token  # noqa: E402
+from cyberlabirinto.labyrinth import DATA  # noqa: E402
+
+PREFIX = "/_" + _token("fw", "trapPrefix")[:5] + "/"
+TRAP = (PREFIX + "t/").encode()
+POLL = (PREFIX + "poll").encode()
 
 HUMAN_HEADERS = {
     "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -133,12 +139,12 @@ def test_fastapi_app_human_bot_and_json_passthrough():
     assert start_of(human)["status"] == 200
     body = body_of(human)
     assert b"REAL FASTAPI" in body
-    assert b"/__cl/t/" in body and b"left:-9999px" in body
+    assert TRAP in body and b'aria-hidden="true" tabindex="-1"' in body
     assert int(headers_of(human)["content-length"]) == len(body)
 
     api = asyncio.run(run_asgi(app, asgi_scope("/api/real", HUMAN_HEADERS, ip="203.0.113.6")))
     assert json.loads(body_of(api)) == {"real": True, "source": "fastapi"}
-    assert b"/__cl/t/" not in body_of(api)
+    assert TRAP not in body_of(api)
     assert "content-length" in headers_of(api)
 
     statuses = []
@@ -150,7 +156,7 @@ def test_fastapi_app_human_bot_and_json_passthrough():
         if statuses[-1] == 429:
             break
     assert statuses[0] == 200 and b"REAL FASTAPI" in bodies[0], "first curl request only monitored"
-    fake = [b for b in bodies if b"REAL FASTAPI" not in b and b"/__cl/t/" in b]
+    fake = [b for b in bodies if b"REAL FASTAPI" not in b and TRAP in b]
     assert fake, "expected a labyrinth page"
     assert 429 in statuses
     assert int(headers_of(sent).get("retry-after", "0")) >= 1
@@ -184,7 +190,7 @@ def test_starlette_app():
 
     human = asyncio.run(run_asgi(app, asgi_scope("/pricing", HUMAN_HEADERS)))
     body = body_of(human)
-    assert b"REAL STARLETTE" in body and b"/__cl/t/" in body
+    assert b"REAL STARLETTE" in body and TRAP in body
     assert int(headers_of(human)["content-length"]) == len(body)
 
     passthrough = asyncio.run(run_asgi(app, asgi_scope("/api/real", HUMAN_HEADERS, ip="203.0.113.9")))
@@ -231,18 +237,18 @@ def test_flask_app_human_injection_and_bot():
     status, headers, body = call_wsgi(app, wsgi_environ("/pricing", HUMAN_HEADERS))
     assert status == 200
     assert b"REAL FLASK" in body
-    assert b"/__cl/t/" in body and b"left:-9999px" in body
+    assert TRAP in body and b'aria-hidden="true" tabindex="-1"' in body
     assert int(headers["content-length"]) == len(body)
     assert "etag" not in headers
 
     status, headers, body = call_wsgi(app, wsgi_environ("/api/real", HUMAN_HEADERS, ip="203.0.113.10"))
     assert status == 200
     assert json.loads(body) == {"real": True, "source": "flask"}
-    assert b"/__cl/t/" not in body
+    assert TRAP not in body
 
     status, headers, body = call_wsgi(app, wsgi_environ("/big", HUMAN_HEADERS, ip="203.0.113.11"))
     assert status == 200
-    assert len(body) > 140000 and b"/__cl/t/" not in body, "oversized html must pass through untouched"
+    assert len(body) > 140000 and TRAP not in body, "oversized html must pass through untouched"
 
     statuses = []
     for _ in range(8):
@@ -326,7 +332,7 @@ def test_django_asgi_and_wsgi():
     human = asyncio.run(run_asgi(asgi_app, asgi_scope("/pricing", scope_headers)))
     body = body_of(human)
     assert start_of(human)["status"] == 200
-    assert b"REAL DJANGO" in body and b"/__cl/t/" in body
+    assert b"REAL DJANGO" in body and TRAP in body
     assert int(headers_of(human)["content-length"]) == len(body)
 
     api = asyncio.run(run_asgi(asgi_app, asgi_scope("/api/real", scope_headers, ip="203.0.113.20")))
@@ -346,7 +352,7 @@ def test_django_asgi_and_wsgi():
     env["HTTP_HOST"] = "app.example"
     status, headers, body = call_wsgi(wsgi_app, env)
     assert status == 200
-    assert b"REAL DJANGO" in body and b"/__cl/t/" in body
+    assert b"REAL DJANGO" in body and TRAP in body
     assert int(headers["content-length"]) == len(body)
 
     env2 = wsgi_environ("/admin/users", CURL, ip="198.51.100.22")

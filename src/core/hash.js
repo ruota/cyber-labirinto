@@ -104,6 +104,13 @@ export function randomSeed() {
   return Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
+// Cursors are opaque strings that embed the page number followed by a keyed
+// tag: `3.k3J9xQ2aBc`. Re-fetching the same cursor yields the same page.
+export function cursorPage(value) {
+  const m = /^(\d{1,9})\./.exec(String(value || ''));
+  return m ? Number(m[1]) : 1;
+}
+
 export function randomSecret() {
   const c = globalThis.crypto;
   if (c && typeof c.getRandomValues === 'function') {

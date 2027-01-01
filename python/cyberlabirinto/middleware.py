@@ -8,7 +8,7 @@ import asyncio
 import time
 
 from .core import Labirinto
-from .labyrinth import honeypot_snippet, stream_chunks
+from .labyrinth import honeypot_snippet  # noqa: F401 (re-exported for tests)
 
 _DENY_BODY = (
     b"<!doctype html><html><head><meta charset=\"utf-8\"><title>Too Many Requests</title></head>"
@@ -107,7 +107,7 @@ class LabirintoASGIMiddleware:
         size = 0
         max_bytes = 131072
         passthrough = False
-        snippet = honeypot_snippet()
+        snippet = self.lab.snippet(bot_id, scope.get("path", ""))
 
         async def send_wrapper(message):
             nonlocal status, headers, passthrough, size
@@ -157,9 +157,10 @@ class LabirintoASGIMiddleware:
     async def _stream(self, page, receive, send):
         t = self.lab.tarpit
         interval = max(0.01, t.get("chunk_interval_ms", 200) / 1000.0)
+        jitter = t.get("pacing_jitter", 0.3)
         max_bytes = t.get("max_bytes_per_stream", 2000)
         max_duration = t.get("max_duration_s", 600)
-        gen = stream_chunks(page["stream"])
+        gen = page["stream"]
         await send({"type": "http.response.start", "status": 200, "headers": _base_headers(page["content_type"])})
         sent = 0
         start = time.monotonic()
@@ -179,7 +180,7 @@ class LabirintoASGIMiddleware:
         watch = asyncio.ensure_future(watch_disconnect())
         try:
             while not disconnected and sent < max_bytes and (time.monotonic() - start) < max_duration:
-                await asyncio.sleep(interval)
+                await asyncio.sleep(interval * (1 - jitter + __import__("random").random() * 2 * jitter))
                 if disconnected:
                     break
                 chunk = next(gen).encode("utf-8")
@@ -198,7 +199,7 @@ class LabirintoWSGIMiddleware:
         self.app = app
         self.lab = Labirinto(**config)
 
-    def _injecting_call(self, environ, start_response):
+    def _injecting_call(self, environ, start_response, bot_id):
         """Buffer small HTML responses, inject the honeypot, fix Content-Length.
         Anything non-HTML, compressed, HEAD or larger than 128 KiB streams
         through untouched (same behaviour as the JS injector)."""
@@ -242,7 +243,7 @@ class LabirintoWSGIMiddleware:
             and not status.startswith(("204", "304"))
 
         if injectable and overflow is None:
-            body = inject_honeypot(b"".join(buffered), honeypot_snippet())
+            body = inject_honeypot(b"".join(buffered), self.lab.snippet(bot_id, environ.get("PATH_INFO", "")))
             new_headers = [(k, v) for k, v in headers if k.lower() not in ("content-length", "etag")]
             new_headers.append(("Content-Length", str(len(body))))
             start_response(status, new_headers)
@@ -283,7 +284,7 @@ class LabirintoWSGIMiddleware:
                              query=environ.get("QUERY_STRING", ""), headers=headers)
         if d["action"] in ("pass", "monitor"):
             if d.get("inject") and self.lab.inject_honeypots and environ.get("REQUEST_METHOD", "GET").upper() != "HEAD":
-                return self._injecting_call(environ, start_response)
+                return self._injecting_call(environ, start_response, d["bot_id"])
             return self.app(environ, start_response)
 
         if d["action"] == "block" and (d.get("mode") == "deny" or not d.get("page")):
@@ -312,7 +313,7 @@ class LabirintoWSGIMiddleware:
             max_duration = t.get("max_duration_s", 600)
 
             def generate():
-                gen = stream_chunks(page["stream"])
+                gen = page["stream"]
                 sent = 0
                 start = time.monotonic()
                 while sent < max_bytes and (time.monotonic() - start) < max_duration:

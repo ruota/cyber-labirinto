@@ -53,7 +53,7 @@ rules/fake_data.json ──► src/core/labyrinth/fake_data.generated.js ──�
 | `python/cyberlabirinto/core.py` | Detector, scoring, policy, LRU+TTL store, `Labirinto.inspect()`. Mirrors the JS weights from the shared JSON. |
 | `python/cyberlabirinto/labyrinth.py` | Fake data + page renderers + infinite stream generators (CSV/NDJSON). |
 | `python/cyberlabirinto/middleware.py` | ASGI middleware (streaming via async generator, disconnect-aware, honeypot injection) and WSGI middleware (generator streaming). |
-| `python/cyberlabirinto/hash.py` | `cyrb53`, tokens, CSPRNG ids, seeded PRNG. |
+| `python/cyberlabirinto/hash.py` | `cyrb53`, keyed tokens, CSPRNG ids for secrets/cookies, seeded PRNG. |
 
 ## Why one timer?
 
@@ -71,21 +71,57 @@ entries and one `setInterval(tickMs)`. Each tick:
 Memory per connection is one chunk string (≤ chunk size) plus the entry object.
 The timer is `unref()`'d and stops itself when no entries remain.
 
-## Why randomness, not determinism?
+## Why a keyed PRNG (not fresh entropy, not a public seed)
 
-An earlier design derived pages from `hash(secret, botId, path, cursor)`. That
-would let a bot detect the maze by requesting the same URL twice (identical
-content) or potentially infer structure. The current design seeds every request
-from fresh CSPRNG entropy: pages never repeat, cursors and trap tokens are
-unpredictable, and there is no seed to learn. Cursors are opaque random strings;
-no server-side state is required to follow the infinite chain because *any*
-cursor yields a valid, fresh page.
+Two earlier designs were worse:
 
-The only deterministic values are:
+1. `hash(public-seed, path)` → a bot could refetch a URL, see identical content
+   and potentially infer structure.
+2. fresh CSPRNG entropy per request → refetching a URL gave *different* data,
+   which is itself a strong tell that content is generated.
 
-- `botId` — keyed hash of client IP + UA (opaque, never sent to the client);
-- fake "brand" — derived from `botId` so a tenant keeps a consistent name across
-  pages, still unguessable and not linkable to the maze.
+The current design keys the PRNG with `(secret, opaque botId, URL, cursor)`:
+
+- **Unpredictable from outside**: `secret` is 128 bits of OS entropy per
+  deployment; `botId` is a keyed hash of the client and never sent to it. There
+  is no public seed to learn or replay.
+- **Stable on refetch**: the same URL from the same bot yields the same page,
+  which is what a real SaaS does.
+- **Coherent pagination**: cursors are `page.keyedTag` (e.g. `2.k3J9xQ2aBc`), so
+  page numbers advance, totals are derived from a per-bot metadata key and do not
+  jump, and stream chunks are reproducible per bot/cursor.
+- **Stateful procedures**: login attempts, poll progress and job progress live in
+  a tiny bounded `rec.maze` object (part of the decaying record) and therefore
+  advance monotonically across requests.
+- **Unlinkable**: different bots, different cursors and different deployments
+  produce unrelated content; `secret` and `botId` never appear in output.
+
+The PRNG (sfc32 seeded via `cyrb53`) is not a cryptographic cipher; it is used
+for deception, not secrecy of data. An attacker who does not know the secret
+cannot compute the stream for a chosen `(bot, URL)`.
+
+Deterministic by design, therefore: page data, cursors, sitemap/RSS tokens,
+trap links, fake brand/domain, credential values (registered in the honeytoken
+registry). Non-deterministic by design: page-delay jitter, stream pacing jitter,
+the Ray ID on the check page, and `Set-Cookie` values issued for `identityCookie`.
+
+### Honeytoken registry
+
+Issued credentials (`ak_live_…`, `sk_live_…`, `AKIA…`, 40-char AWS secrets, DB and
+SMTP passwords, JWT secrets, webhook secrets) carry no marker. Each value is
+hashed with the secret and stored in a bounded LRU (`Engine.secretStore`, 100k
+entries, 24 h TTL). On every inspected request the engine extracts candidate
+tokens from Authorization, X-Api-Key, cookies, query values and path segments
+and looks them up: any hit is `credential.reuse` (weight 150 → immediate block).
+Legacy `clh_` prefixed strings are still matched by the detector for operators
+who use that convention.
+
+### Trap namespace and markup
+
+`trapPrefix` defaults to `'/_' + token(secret, 'trapPrefix').slice(0, 5) + '/'`
+(per deployment, e.g. `/_k3J9x/`), overridable. Trap links are
+`<prefix>t/<keyed id>`; the injected anchor varies its text, style and `rel`
+deterministically per bot/page and has no HTML comment or class signature.
 
 ## Fail-open and boundedness
 

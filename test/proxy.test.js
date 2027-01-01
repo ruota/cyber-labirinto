@@ -72,7 +72,7 @@ test('reverse proxy passes humans through, forwards XFF and injects honeypot', a
   assert.equal(r.status, 200);
   const body = r.body.toString('utf8');
   assert.match(body, /UPSTREAM APP/);
-  assert.match(body, /\/__cl\/t\/[A-Za-z0-9]{12}/);
+  assert.match(body, /\/_[A-Za-z0-9]{5}\/t\/[A-Za-z0-9]{10}/);
   assert.equal(Number(r.headers['content-length']), r.body.length);
 
   const echo = await request(port, '/echo?x=1', { headers: HUMAN_HEADERS });
@@ -104,7 +104,7 @@ test('reverse proxy traps bots into the maze and blocks them', async () => {
   }
   assert.equal(statuses[0], 200);
   assert.ok(fake, 'expected fake page from the labirinto');
-  assert.match(fake, /\/__cl\/t\//);
+  assert.match(fake, /\/_[A-Za-z0-9]{5}\/t\//);
   assert.ok(blocked, `expected 429, got ${statuses}`);
   assert.ok(Number(blocked.headers['retry-after']) >= 1);
   await close();

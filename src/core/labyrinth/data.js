@@ -1,8 +1,10 @@
-// Fake-data generators. Pages are seeded with fresh CSPRNG entropy on every
-// request, so content is random, unpredictable and never repeats; cursors and
-// tokens are random too. Zero storage is required. All emails use reserved
-// .example domains and all IPs come from RFC 5737 documentation ranges: no real
-// person or host is ever represented.
+// Fake-data generators. Pages are derived from a PRNG keyed by the deployment
+// secret, the opaque botId, the URL and the cursor: content is unpredictable
+// from the outside (no seed can be inferred) yet stable when the same URL is
+// fetched again, like a real app. Credentials are realistic-looking and
+// registered as honeytokens through `onSecret`. Emails use fictional domains
+// and IPs come from RFC 5737 ranges; no email is ever sent and no real person
+// is represented.
 import fakeData from './fake_data.generated.js';
 import { prng } from '../hash.js';
 
@@ -11,14 +13,26 @@ const ALNUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 const LOWER = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const HEX = '0123456789abcdef';
 const B62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+const SECRET_CHARS = ALNUM + '!@#%^*-_';
+const B64_CHARS = ALNUM + '+/';
 const DOC_IPS = ['192.0.2', '198.51.100', '203.0.113'];
-const EPOCH = Date.UTC(2026, 0, 1, 12, 0, 0);
 const DAY = 86400000;
 
 export const fake = fakeData;
 
-export function makeGen(seed) {
+export function todayMs(now = Date.now()) {
+  return Math.floor(now / DAY) * DAY + 12 * 3600000;
+}
+
+export function makeGen(seed, opts = {}) {
   const r = prng(seed);
+  const onSecret = typeof opts.onSecret === 'function' ? opts.onSecret : null;
+  const register = (value) => {
+    if (onSecret && typeof value === 'string' && value.length >= 12) {
+      try { onSecret(value); } catch { /* never break rendering because of reporting */ }
+    }
+    return value;
+  };
   const pick = (a) => a[Math.floor(r() * a.length)];
   const int = (min, max) => min + Math.floor(r() * (max - min + 1));
   const str = (alphabet, n) => {
@@ -29,12 +43,17 @@ export function makeGen(seed) {
   const first = () => pick(fakeData.firstNames);
   const last = () => pick(fakeData.lastNames);
   const name = () => first() + ' ' + last();
-  const email = () => (first() + '.' + last() + int(1, 99)).toLowerCase() + '@' + pick(fakeData.domains);
-  const iso = (daysBack) => new Date(EPOCH - int(0, daysBack) * DAY).toISOString().slice(0, 10);
-  const stamp = (daysBack = 7) => new Date(EPOCH - int(0, daysBack * DAY)).toISOString().replace('T', ' ').slice(0, 19);
+  const domain = () => (r() < 0.65 ? pick(fakeData.domains) : pick(fakeData.consumerDomains || fakeData.domains));
+  const email = () => (first() + '.' + last() + int(1, 99)).toLowerCase() + '@' + domain();
+  const DAY_MS = DAY;
+  const base = todayMs();
+  const iso = (daysBack) => new Date(base - int(0, daysBack) * DAY_MS).toISOString().slice(0, 10);
+  const stamp = (daysBack = 7) => new Date(base - int(0, daysBack * DAY_MS)).toISOString().replace('T', ' ').slice(0, 19);
   const ip = () => pick(DOC_IPS) + '.' + int(1, 254);
   const money = (min, max) => (int(min * 100, max * 100) / 100).toFixed(2);
   const uuid = () => str(HEX, 8) + '-' + str(HEX, 4) + '-4' + str(HEX, 3) + '-' + str(HEX, 4) + '-' + str(HEX, 12);
+  const brand = () => pick(fakeData.brandPrefixes) + pick(fakeData.brandSuffixes);
+  const tagline = () => pick(fakeData.taglines);
 
   function user() {
     const fn = first();
@@ -42,7 +61,7 @@ export function makeGen(seed) {
     return {
       id: 'usr_' + str(LOWER, 12),
       name: fn + ' ' + ln,
-      email: (fn + '.' + ln + int(1, 99)).toLowerCase() + '@' + pick(fakeData.domains),
+      email: (fn + '.' + ln + int(1, 99)).toLowerCase() + '@' + domain(),
       plan: pick(fakeData.plans),
       status: pick(fakeData.statuses),
       role: pick(fakeData.roles),
@@ -76,23 +95,25 @@ export function makeGen(seed) {
     return { name: pick(fakeData.files), size: pick(fakeData.fileSizes), modified: stamp(120) };
   }
 
-  function apiKey() {
-    return 'clh_' + pick(['live', 'test']) + '_' + str(ALNUM, 24);
-  }
-
   return {
-    r, pick, int, str, first, last, name, email, iso, stamp, ip, money, uuid,
-    user, invoice, logLine, file, apiKey,
-    brand: () => pick(fakeData.brands),
-    tagline: () => pick(fakeData.taglines),
+    r, pick, int, str, first, last, name, email, iso, stamp, ip, money, uuid, brand, tagline,
+    user, invoice, logLine, file,
     app: () => pick(fakeData.apps),
     region: () => pick(fakeData.regions),
     page: () => pick(fakeData.sitePages),
     dir: () => pick(fakeData.dirs),
     activity: (who) => `${who || name()} ${pick(fakeData.activityVerbs)}`,
-    awsAccessKey: () => 'AKIA' + str(UPPER, 16),
-    awsSecret: () => 'clh_' + str(ALNUM, 40),
-    stripeKey: () => 'clh_sk_live_' + str(ALNUM, 24),
+    // Realistic-looking credentials. None carries a marker: reuse is detected
+    // through the internal honeytoken registry.
+    apiKey: () => register('ak_' + pick(['live', 'test']) + '_' + str(ALNUM, 28)),
+    stripeKey: () => register('sk_live_' + str(ALNUM, 24)),
+    webhookSecret: () => register('whsec_' + str(ALNUM, 32)),
+    refreshToken: () => register('rt_' + str(ALNUM, 30)),
+    awsAccessKey: () => register('AKIA' + str(UPPER, 16)),
+    awsSecret: () => register(str(B64_CHARS, 40)),
+    dbPassword: () => register(str(SECRET_CHARS, 24)),
+    jwtSecret: () => register(str(ALNUM, 48)),
+    smtpPassword: () => register(str(ALNUM, 20)),
     session: () => 'sess_' + str(B62, 32),
     csrf: () => 'csrf_' + str(B62, 24),
     jwt: () => 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + str(ALNUM, 48) + '.' + str(ALNUM, 43),

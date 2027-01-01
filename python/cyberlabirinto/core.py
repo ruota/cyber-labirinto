@@ -1,18 +1,23 @@
-"""Core engine for the Python adapter: detection, scoring, policy, bounded store.
-Mirrors the JavaScript core and shares rules.json / fake_data.json with it."""
+"""Core engine for the Python adapter: detection, scoring, policy, bounded store,
+honeytoken registry. Mirrors the JavaScript core and shares rules.json /
+fake_data.json with it."""
 import os
 import re
 import time
 from collections import OrderedDict
+from urllib.parse import unquote
 
 from .hash import token
-from .labyrinth import RULES, render
+from .labyrinth import RULES, cursor_page, extract_cursor, render, stream_chunks
 
 VERSION = "0.1.0"
 
 BROWSER_UA = re.compile(r"Mozilla/\d")
 CRED_RE = re.compile(r"(?:^|[^A-Za-z0-9])clh_[A-Za-z0-9_]{6,}")
 GOOD_BOT_STRONG_PATH = 30
+CAND_RE = re.compile(r"[A-Za-z0-9_\-+/=.~]{12,160}")
+SECRET_TTL_MS = 86400000
+SECRET_MAX = 100000
 
 
 def _fnv1a(s):
@@ -139,7 +144,7 @@ class Detector:
 class Labirinto:
     def __init__(self, preset="balanced", mode="enforce", block_mode="deny", secret=None, thresholds=None,
                  tarpit=None, allow_verified_bots=True, verify_bot=None, allow=None, max_entries=50000,
-                 ttl_ms=3600000, trap_prefix="/__cl/", now=None, inject_honeypots=True, on_event=None):
+                 ttl_ms=3600000, trap_prefix=None, now=None, inject_honeypots=True, on_event=None):
         if preset not in RULES["presets"]:
             raise ValueError("unknown preset: {!r}".format(preset))
         if mode not in ("enforce", "monitor", "off"):
@@ -151,11 +156,13 @@ class Labirinto:
         self.mode = mode
         self.block_mode = block_mode
         self.secret = secret or os.urandom(16).hex()
+        self.trap_prefix = trap_prefix or ("/_" + token(self.secret, "trapPrefix")[:5] + "/")
         self.tarpit = {
             "max_bytes_per_stream": 2000,
             "max_duration_s": 600,
             "chunk_interval_ms": 200,
             "page_delay_ms": (120, 650),
+            "pacing_jitter": 0.3,
         }
         self.tarpit.update(tarpit or {})
         self.allow_verified_bots = allow_verified_bots
@@ -163,19 +170,19 @@ class Labirinto:
         self.allow = allow
         self.max_entries = max_entries
         self.ttl_ms = ttl_ms
-        self.trap_prefix = trap_prefix
         self._now = now or (lambda: time.time() * 1000.0)
         self.inject_honeypots = inject_honeypots
         self.on_event = on_event
         self.detector = Detector()
         self.evictions = 0
         self._store = OrderedDict()
+        self._secrets = OrderedDict()
+        self._brands = {}
         self.counters = {
             "requests": 0, "pass": 0, "monitor": 0, "tarpit": 0, "block": 0,
             "allowlisted": 0, "honeytokens": 0, "probes": 0,
             "shadowTarpit": 0, "shadowBlock": 0, "events": 0,
         }
-        self._brands = {}
 
     # ---- bounded LRU + TTL store ----
     def _get(self, bot_id, now):
@@ -201,8 +208,56 @@ class Labirinto:
             "score": 0.0, "lastScoreAt": now, "firstSeen": now, "lastSeen": now,
             "requests": 0, "window": {"start": now, "count": 0}, "times": [], "paths": [],
             "notFound": 0, "total": 0, "offenses": 0, "blockedUntil": 0,
-            "lastEventAt": 0, "lastEventAction": "",
+            "lastEventAt": 0, "lastEventAction": "", "maze": {},
         }
+
+    # ---- honeytoken registry (realistic-looking credentials issued by the maze) ----
+    def register_secret(self, value):
+        if not isinstance(value, str) or len(value) < 12:
+            return
+        now = self._now()
+        key = token(self.secret, "cred", value)
+        self._secrets[key] = now + SECRET_TTL_MS
+        self._secrets.move_to_end(key)
+        while len(self._secrets) > SECRET_MAX:
+            self._secrets.popitem(last=False)
+
+    def find_issued(self, path, query, headers):
+        candidates = []
+
+        def push(value):
+            if not isinstance(value, str):
+                return
+            t = value.strip()
+            if 12 <= len(t) <= 200:
+                candidates.append(t)
+
+        auth = headers.get("authorization", "")
+        if auth:
+            push(auth)
+            if " " in auth:
+                push(auth.split(" ", 1)[1])
+        push(headers.get("x-api-key", ""))
+        for part in headers.get("cookie", "").split(";"):
+            if "=" in part:
+                push(part.split("=", 1)[1])
+        for part in (query or "").split("&"):
+            if "=" in part:
+                raw = part.split("=", 1)[1]
+                push(unquote(raw))
+                push(raw)
+        for seg in (path or "").split("/"):
+            push(seg)
+        now = self._now()
+        for i, cand in enumerate(candidates):
+            if i >= 40:
+                break
+            exp = self._secrets.get(token(self.secret, "cred", cand))
+            if exp is not None:
+                if exp > now:
+                    return True
+                del self._secrets[token(self.secret, "cred", cand)]
+        return False
 
     def brand_for(self, bot_id):
         from .labyrinth import FakeGen
@@ -211,6 +266,14 @@ class Labirinto:
                 self._brands.clear()
             self._brands[bot_id] = FakeGen(self.secret + "|brand|" + bot_id).brand()
         return self._brands[bot_id]
+
+    def domain_for(self, bot_id):
+        b = re.sub(r"[^a-z0-9]", "", self.brand_for(bot_id).lower())
+        return b + ".io"
+
+    def snippet(self, bot_id, path=""):
+        from .labyrinth import honeypot_snippet
+        return honeypot_snippet(self.secret, bot_id, self.trap_prefix, path)
 
     def bot_id(self, ip, ua):
         return token(self.secret, "bot", ip or "", ua or "")
@@ -235,7 +298,6 @@ class Labirinto:
             pass
 
     def inspect(self, ip="", path="/", method="GET", query="", headers=None):
-        cfg = self
         now = self._now()
         headers = headers or {}
         headers_l = {str(k).lower(): v for k, v in headers.items()}
@@ -277,10 +339,14 @@ class Labirinto:
             self.counters["block"] += 1
             self._put(bot_id, rec, now)
             self._emit("block", bot_id, rec, info, rec["score"], [])
-            return self._block_result(bot_id, rec, info, rec["score"], [], now, {})
+            return self._block_result(bot_id, rec, info, rec["score"], [], now)
 
-        res = self.detector.inspect(info["path"], info["query"], headers_l, ua, rec,
-                                    self.trap_prefix, self.allow_verified_bots, self.verify_bot)
+        if self.find_issued(info["path"], info["query"], headers_l):
+            w = RULES["weights"]["credentialReuse"]
+            res = {"delta": w, "reasons": [{"id": "credential.reuse", "weight": w}], "hard": True}
+        else:
+            res = self.detector.inspect(info["path"], info["query"], headers_l, ua, rec,
+                                        self.trap_prefix, self.allow_verified_bots, self.verify_bot)
         if res["hard"]:
             self.counters["honeytokens"] += 1
         if any(r["id"].startswith("path.") and r["weight"] >= 30 for r in res["reasons"]):
@@ -295,9 +361,7 @@ class Labirinto:
         shadow = self.mode == "monitor"
         would_be = None
 
-        if rec["blockedUntil"] > now:
-            action = "block"
-        elif score >= t["block"]:
+        if score >= t["block"]:
             if shadow:
                 would_be = "block"
                 action = "monitor"
@@ -323,13 +387,13 @@ class Labirinto:
             rec["lastEventAt"] = 0
             self._emit("block", bot_id, rec, info, score, res["reasons"])
             self._put(bot_id, rec, now)
-            return self._block_result(bot_id, rec, info, score, res["reasons"], now, {})
+            return self._block_result(bot_id, rec, info, score, res["reasons"], now)
 
         if action == "tarpit":
             self.counters["tarpit"] += 1
             self._emit("tarpit", bot_id, rec, info, score, res["reasons"])
             self._put(bot_id, rec, now)
-            page = self._render_page(bot_id, info, now)
+            page = self._render_page(bot_id, info, rec)
             return {"action": "tarpit", "bot_id": bot_id, "score": score, "reasons": res["reasons"], "page": page}
 
         if shadow and would_be == "tarpit":
@@ -349,27 +413,38 @@ class Labirinto:
         return {"action": "pass", "bot_id": bot_id, "score": score, "reasons": res["reasons"],
                 "goodBot": res.get("good_bot", False), "inject": self.inject_honeypots}
 
-    def _render_page(self, bot_id, info, now):
-        page = render(info["path"], info["method"], info["query"], self.brand_for(bot_id))
+    def _render_page(self, bot_id, info, rec):
+        raw_cursor = extract_cursor(info.get("query", ""))
+        n = cursor_page(raw_cursor)
+        seed = "{}|{}|{}|{}".format(self.secret, bot_id, info["path"], raw_cursor or "root")
+        next_cursor = "{}.{}".format(n + 1, token(self.secret, bot_id, "cursor", info["path"], n + 1))
+        page = render(info["path"], info["method"], info.get("query", ""), self.brand_for(bot_id),
+                      domain=self.domain_for(bot_id), seed=seed, state=rec.setdefault("maze", {}),
+                      on_secret=self.register_secret, prefix=self.trap_prefix,
+                      snippet=self.snippet(bot_id, info["path"]), n=n, next_cursor=next_cursor,
+                      meta_seed="{}|{}|meta".format(self.secret, bot_id))
+        kind = page.pop("stream_kind", None)
+        if kind:
+            page["stream"] = stream_chunks(kind, seed=seed, on_secret=self.register_secret)
         lo, hi = self.tarpit.get("page_delay_ms", (120, 650))
         if hi <= 0:
             page["delay_ms"] = 0
         else:
             import random as _random
-            page["delay_ms"] = max(lo, min(hi, _random.randint(int(lo), int(hi))))
+            page["delay_ms"] = _random.randint(int(lo), int(hi))
         return page
 
-    def _block_result(self, bot_id, rec, info, score, reasons, now, _extra):
+    def _block_result(self, bot_id, rec, info, score, reasons, now):
         out = {
             "action": "block", "bot_id": bot_id, "score": score, "reasons": reasons,
             "blockUntil": rec["blockedUntil"], "retryAfterSec": max(1, int((rec["blockedUntil"] - now + 999) / 1000)),
             "offense": rec["offenses"] or 1, "mode": self.block_mode,
         }
         if self.block_mode == "blackhole":
-            out["page"] = render("/__cl/check", "GET", "", self.brand_for(bot_id))
-            out["page"]["delay_ms"] = 0
+            fake = {"path": self.trap_prefix + "check", "method": "GET", "query": ""}
+            out["page"] = self._render_page(bot_id, fake, rec)
         elif self.block_mode == "tarpit":
-            out["page"] = self._render_page(bot_id, info, now)
+            out["page"] = self._render_page(bot_id, info, rec)
         return out
 
     def record_response(self, bot_id, status):
@@ -380,4 +455,5 @@ class Labirinto:
             rec["notFound"] += 1
 
     def metrics(self):
-        return {**self.counters, "store": {"size": len(self._store), "maxEntries": self.max_entries, "evictions": self.evictions}}
+        return {**self.counters, "issuedCredentials": len(self._secrets),
+                "store": {"size": len(self._store), "maxEntries": self.max_entries, "evictions": self.evictions}}

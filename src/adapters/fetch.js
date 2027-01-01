@@ -82,7 +82,8 @@ export function createFetchLabirinto(userConfig = {}) {
           if (closed) return;
           if (signal && signal.aborted) { closed = true; try { controller.close(); } catch { /* ignore */ } return; }
           if (sent >= maxBytes || Date.now() - start >= maxDuration) { closed = true; try { controller.close(); } catch { /* ignore */ } return; }
-          await sleep(interval, signal);
+          const jitter = cfg.tarpit.pacingJitter || 0;
+          await sleep(interval * (1 - jitter + Math.random() * 2 * jitter), signal);
           if (closed || (signal && signal.aborted)) return;
           let next;
           try { next = generator.next(); } catch { next = { done: true }; }
@@ -126,22 +127,35 @@ export function createFetchLabirinto(userConfig = {}) {
 
   // Inject the honeypot into HTML responses when enabled and small enough.
   async function wrap(response, decision) {
-    if (!decision || !decision.inject || !cfg.injectHoneypots) return response;
-    if (!response || !response.ok) return response;
+    if (!decision || !response || !response.ok) return response;
+    const cookie = decision.issueSid
+      ? `${cfg.identityCookieName}=${decision.issueSid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`
+      : null;
+    const wantInject = decision.inject && cfg.injectHoneypots;
+    if (!cookie && !wantInject) return response;
+    const headersWithCookie = () => {
+      const h = new Headers(response.headers);
+      if (cookie) h.append('set-cookie', cookie);
+      return h;
+    };
     try {
       const ct = response.headers.get('content-type') || '';
-      if (!/text\/html/i.test(ct)) return response;
-      if (response.headers.get('content-encoding')) return response;
+      const enc = response.headers.get('content-encoding');
       const len = response.headers.get('content-length');
-      if (len && Number(len) > cfg.injectMaxBytes) return response;
+      const injectable = wantInject && /text\/html/i.test(ct) && !enc && !(len && Number(len) > cfg.injectMaxBytes);
+      if (!injectable) {
+        if (!cookie) return response;
+        return new Response(response.body, { status: response.status, statusText: response.statusText, headers: headersWithCookie() });
+      }
       const text = await response.text();
       if (text.length > cfg.injectMaxBytes) {
-        return new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers });
+        const headers = cookie ? headersWithCookie() : response.headers;
+        return new Response(text, { status: response.status, statusText: response.statusText, headers });
       }
-      const snippet = engine.snippetFor(decision.botId);
+      const snippet = engine.snippetFor(decision.botId, decision.info ? decision.info.path : '');
       const idx = text.toLowerCase().lastIndexOf('</body>');
       const body = idx === -1 ? text + snippet : text.slice(0, idx) + snippet + text.slice(idx);
-      const headers = new Headers(response.headers);
+      const headers = headersWithCookie();
       headers.delete('content-length');
       headers.delete('etag');
       headers.set('content-length', String(encoder.encode(body).length));

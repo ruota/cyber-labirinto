@@ -41,10 +41,10 @@ export function createProxyServer({ upstream, host = '127.0.0.1', port = 0, ...l
     }
     if (decision.action === 'pass' || decision.action === 'monitor') {
       if (decision.inject && cfg.injectHoneypots && info.method !== 'HEAD') {
-        try { attachHoneypotInjector(res, engine.snippetFor(decision.botId), cfg.injectMaxBytes); } catch { /* ignore */ }
+        try { attachHoneypotInjector(res, engine.snippetFor(decision.botId, info.path), cfg.injectMaxBytes); } catch { /* ignore */ }
       }
       res.on('finish', () => engine.recordResponse(decision.botId, res.statusCode));
-      proxyPass(req, res, up, info);
+      proxyPass(req, res, up, info, decision);
       return;
     }
     respondNode(res, decision, cfg, lab.pool);
@@ -81,7 +81,7 @@ export function createProxyServer({ upstream, host = '127.0.0.1', port = 0, ...l
     socket.on('end', teardown);
   });
 
-  function proxyPass(req, res, target, info) {
+  function proxyPass(req, res, target, info, decision) {
     const headers = {};
     for (const [k, v] of Object.entries(req.headers)) {
       if (HOP_BY_HOP.has(k)) continue;
@@ -103,6 +103,13 @@ export function createProxyServer({ upstream, host = '127.0.0.1', port = 0, ...l
       for (const [k, v] of Object.entries(upRes.headers)) {
         if (HOP_BY_HOP.has(k)) continue;
         try { res.setHeader(k, v); } catch { /* ignore */ }
+      }
+      if (decision && decision.issueSid) {
+        try {
+          const cookie = `${cfg.identityCookieName}=${decision.issueSid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`;
+          const prev = res.getHeader('set-cookie');
+          res.setHeader('Set-Cookie', prev ? [].concat(prev, cookie) : cookie);
+        } catch { /* ignore */ }
       }
       upRes.on('error', () => { try { res.destroy(); } catch { /* ignore */ } });
       upRes.pipe(res);

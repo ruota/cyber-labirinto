@@ -296,8 +296,11 @@ export function createLabirinto(userConfig = {}) {
       return false;
     }
     if (decision.action === 'pass' || decision.action === 'monitor') {
+      if (decision.issueSid) {
+        try { res.setHeader('Set-Cookie', `${cfg.identityCookieName}=${decision.issueSid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`); } catch { /* ignore */ }
+      }
       if (decision.inject && cfg.injectHoneypots && info.method !== 'HEAD') {
-        try { attachHoneypotInjector(res, engine.snippetFor(decision.botId), cfg.injectMaxBytes); } catch { /* ignore */ }
+        try { attachHoneypotInjector(res, engine.snippetFor(decision.botId, info.path), cfg.injectMaxBytes); } catch { /* ignore */ }
       }
       res.on('finish', () => engine.recordResponse(decision.botId, res.statusCode));
       if (typeof next === 'function') { next(); return true; }

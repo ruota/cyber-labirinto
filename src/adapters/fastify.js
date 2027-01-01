@@ -20,8 +20,11 @@ export function createFastifyLabirinto(userConfig = {}) {
         return done();
       }
       if (decision.action === 'pass' || decision.action === 'monitor') {
+        if (decision.issueSid) {
+          try { reply.raw.setHeader('Set-Cookie', `${cfg.identityCookieName}=${decision.issueSid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`); } catch { /* ignore */ }
+        }
         if (decision.inject && cfg.injectHoneypots && info.method !== 'HEAD') {
-          try { attachHoneypotInjector(reply.raw, engine.snippetFor(decision.botId), cfg.injectMaxBytes); } catch { /* ignore */ }
+          try { attachHoneypotInjector(reply.raw, engine.snippetFor(decision.botId, info.path), cfg.injectMaxBytes); } catch { /* ignore */ }
         }
         reply.raw.on('finish', () => engine.recordResponse(decision.botId, reply.raw.statusCode));
         return done();

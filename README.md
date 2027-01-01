@@ -8,7 +8,7 @@
   <a href="package.json"><img src="https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg" alt="Node >= 18"></a>
   <a href="python/pyproject.toml"><img src="https://img.shields.io/badge/python-%3E%3D3.9-blue.svg" alt="Python >= 3.9"></a>
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-success.svg" alt="zero dependencies">
-  <img src="https://img.shields.io/badge/tests-105%20passing-brightgreen.svg" alt="tests">
+  <img src="https://img.shields.io/badge/tests-111%20passing-brightgreen.svg" alt="tests">
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-purple.svg" alt="PRs welcome"></a>
 </p>
 
@@ -36,7 +36,7 @@ a puzzle. **A labyrinth asks the bot to keep working for nothing.**
 | Stops the request | yes | delays | challenges | **no — feeds it fake data** |
 | Teaches the bot to retry | yes | yes | yes | **no: 200 OK, plausible content** |
 | Pollutes stolen datasets | no | no | no | **yes: 100% generated fakes** |
-| Detects credential reuse | no | no | no | **yes: `clh_` honeytokens** |
+| Detects credential reuse | no | no | no | **yes: honeytokens, realistic + registry** |
 | Works on JSON APIs | yes | yes | no | **yes: fake JSON APIs + endless pagination** |
 | CPU cost | low | low | medium (hashing) | **~µs per request, one timer total** |
 | Works with any stack | vendor | vendor | vendor | **Node, Express, Fastify, Workers, Deno, Bun, Next.js, Nginx/OpenResty, Python ASGI/WSGI, reverse proxy** |
@@ -48,17 +48,25 @@ Cyber Labirinto's bet is different: **the trap is a believable product, not a wa
 
 ## Features
 
-- **Infinite procedural labyrinth** — every response is generated from fresh
-  CSPRNG entropy: random customers, invoices, logs, API keys, sessions, files,
-  sitemaps, RSS. Same URL twice gives different data. Nothing is stored.
-- **Fake procedures that look real** — login failures with "2 attempts left",
-  password-reset email previews, CSV/NDJSON exports that stream forever, job
-  queues that stay "running", "Checking your browser" pages that poll forever,
-  sitemap indexes that chain endlessly, WordPress/PHP/`.env`/`.git` decoys that
-  return `200 OK` with plausible secrets.
-- **Honeytokens** — invisible trap links (`/__cl/t/<random>`) injected into
-  your real HTML pages, fake `clh_…` API keys, AWS/Stripe/SQL credentials in the
-  fake `.env`. Any request presenting one is instantly escalated.
+- **Infinite procedural labyrinth, coherent like a real app** — every response
+  is derived from a PRNG keyed by the deployment secret, the opaque bot id, the
+  URL and the cursor: random customers, invoices, logs, API keys, sessions,
+  files, sitemaps, RSS. Unpredictable from the outside (no seed to infer,
+  nothing stored), yet **the same URL refetches to the same page**, page numbers
+  and totals stay consistent, login attempts decrement to lockout, job
+  progress advances and polls move forward monotonically.
+- **Fake procedures that look real** — login failures with decreasing
+  attempts and a lockout, password-reset email previews, CSV/NDJSON exports
+  that stream forever, sitemap chains, WordPress/PHP/`.env`/`.git` decoys that
+  return `200 OK` with plausible secrets; dates relative to today, combinatorial
+  brand names, realistic fictional domains.
+- **Honeytokens without tell-tale markers** — credentials look real
+  (`sk_live_…`, `AKIA…`, 40-char AWS secrets, DB/JWT/SMTP passwords, `ak_live_…`
+  API keys) and are registered in a bounded in-memory registry; if a bot ever
+  *uses* one anywhere in a request, it is blocked immediately. Invisible trap
+  links live under a per-deployment **secret-derived namespace**
+  (`/_xxxxx/t/<id>`), with markup that varies per bot/page and no signature
+  comment. Legacy `clh_` tokens are still flagged if you use them yourself.
 - **Low CPU by design** — regex detection with no catastrophic backtracking,
   one `setInterval` drives *all* tarpitted connections, generators are pulled
   lazily, response pages are capped at a few KB, `Set`/array windows are bounded.
@@ -90,7 +98,7 @@ flowchart LR
     S -->|&gt;= suspect| M[Monitor<br/>pass + events]
     S -->|&gt;= tarpit| T[Tarpit<br/>fake SaaS / endless stream]
     S -->|&gt;= block| X[Block for N minutes<br/>429 or fake blackhole page]
-    T --> R[Labyrinth<br/>random pages · cursors · clh_ keys · trap links]
+    T --> R[Labyrinth<br/>keyed random pages · coherent state · registered creds]
     X --> E[Events · JSONL · webhook · metrics]
 ```
 
@@ -104,11 +112,14 @@ flowchart LR
    Three thresholds: `suspect`, `tarpit`, `block`.
 4. **Policy** — `pass`, `monitor`, `tarpit`, `block` (exponential backoff,
    capped). Monitor mode runs the same logic without interfering.
-5. **Response** — pages and streams are generated fresh for each request:
-   random data, random 12-char cursors, random trap tokens. A bot cannot infer
-   a seed, because there is no seed to infer: content is entropy-driven and
-   never repeated. The only stable thing is the fake "brand" of the tenant,
-   derived from the opaque `botId`.
+5. **Response** — pages and streams come from a PRNG keyed by the deployment
+   secret, the opaque `botId`, the URL and the cursor. A bot cannot infer the
+   seed (128-bit random secret, keyed inputs), yet refetching the same URL
+   returns the same page, cursors embed the page number plus a keyed tag and
+   pagination is coherent. Trap links are deterministic per bot/page under the
+   secret-derived namespace; timing is jittered; `Server` headers are left to
+   your own stack unless you opt in. An optional first-party `identityCookie`
+   keeps the score when a bot rotates IP but keeps cookies.
 6. **Reporting** — every escalation becomes an event (throttled per bot) that
    can go to stdout, a JSONL file, a signed webhook and Prometheus counters.
 
@@ -223,14 +234,18 @@ createLabirinto({
   protectPaths: null,        // null = everything, or ['/admin', '/api']
   ignorePaths: ['/static/'],
   thresholds: { suspect: 20, tarpit: 45, block: 90, halfLifeMs: 600000, blockBaseMs: 900000, blockMaxMs: 86400000 },
+  trapPrefix: null,          // null = derived from secret (e.g. '/_k3J9x/')
+  serverHeader: null,        // null = keep your framework's Server header
+  identityCookie: false,     // opt-in: first-party cookie survives IP rotation
   tarpit: {
     maxConcurrent: 1000,     // simultaneous slow connections
     bytesPerSecond: 64000,   // GLOBAL outbound budget for all tarpits
     chunkSize: 512,
     tickMs: 200,
+    pacingJitter: 0.3,       // +/- randomness on chunk pacing
     maxDurationMs: 600000,   // per connection
     maxBytesPerStream: 2000000,
-    pageDelay: { min: 120, max: 650 }, // ms delay before fake pages
+    pageDelay: { min: 120, max: 650 }, // ms delay before fake pages (jittered)
   },
   webhook: { url: 'https://…', secret: '…', batchSize: 50, flushMs: 2000 },
   logFile: '/var/log/labirinto.jsonl',
@@ -256,8 +271,8 @@ Block duration doubles per offense up to `blockMaxMs` (24 h default).
 
 | Signal | Weight |
 |---|---|
-| Honeytoken credential (`clh_…`) in URL/headers/cookie | 150 |
-| Trap namespace `/__cl/…` or invisible honeypot link | 80 |
+| Honeytoken: any credential issued by the maze, in URL/headers/cookie (registry lookup; legacy `clh_…` also matched) | 150 |
+| Trap namespace (secret-derived `/<id>/…`, e.g. `/_k3J9x/…`) or invisible honeypot link | 80 |
 | `path.*` probes: `.env`, `.git`, `wp-login`, `phpmyadmin`, backups, traversal, SQLi/XSS/JNDI, shell, actuator | 30–50 |
 | Automation UA: curl, wget, python-requests, Go-http-client, Java, node-fetch, Scrapy, HeadlessChrome, Playwright, scanners | 18–45 |
 | AI crawlers: GPTBot, ClaudeBot, CCBot, Bytespider, PerplexityBot, Amazonbot, Applebot-Extended, Meta-ExternalAgent, … | 25 |
@@ -296,29 +311,33 @@ paths (all generated on the fly, all `200 OK` unless noted):
 | `/admin/users`, `/admin/users/:id` | Endless customer tables, profiles, sessions, API keys |
 | `/login` (POST) | "Invalid email or password. N attempts remaining" + fake security events |
 | `/forgot` (POST) → `/email/preview` | Fake reset flow with a trap link |
-| `/settings`, `/billing` | Fake API keys (`clh_…`), invoices, card •••• 4242 |
+| `/settings`, `/billing` | Fake API keys (`ak_live_…`), invoices, card •••• 4242 |
 | `/files`, `/logs` | File manager, live log tail with auto-refresh |
 | `/search` | Infinite search results and cursors |
 | `/api/v1/*` | Fake JSON API: users list with endless `next_cursor`, keys, auth token, health, search, `202 queued` on POST |
 | `/export/users.csv`, `/export/invoices.csv`, `/api/v1/export` | **Endless paced streams** (CSV / NDJSON) until caps |
 | `/backup-*.zip`, `*.sql` | Endless fake SQL dump with fake users and API keys |
-| `/.env`, `/.git/config` | Plausible secrets: `AKIA…`, `clh_…` DB/Stripe/SMTP/JWT secrets |
+| `/.env`, `/.git/config` | Plausible secrets: `sk_live_…`, `AKIA…`, `whsec_…`, DB/SMTP/JWT secrets |
 | `/wp-login.php`, `/xmlrpc.php`, `/wp-json/wp/v2/users` | WordPress decoys |
 | `/robots.txt` → `/sitemap-*.xml` | Disallowed "secret" paths, infinite sitemap index/urlset chain |
 | `/feed.xml` | Infinite RSS with `rel="next"` |
-| `/__cl/check`, `/__cl/poll` | Endless "Checking your browser" fake challenge |
+| `<trapPrefix>check`, `<trapPrefix>poll` (default `/_xxxxx/…`) | Endless "Checking your browser" fake challenge, monotonic progress |
 | Unknown paths | Fake 404 page with search and popular links |
 | POST/PUT/PATCH/DELETE | "Processing request… queued job_…" with auto-refresh |
 
-Every HTML page includes an invisible honeypot link and comment. Every API key
-and `.env` secret carries the `clh_` marker: if the bot ever *uses* it, the next
-request is blocked immediately.
+Every HTML page ends with one invisible honeypot link (varied text/style, no
+comments). Every issued API key, cloud secret or password is registered as a
+honeytoken: if the bot ever *uses* it, the next request is blocked immediately.
 
-**Randomness:** each request is seeded from 128 bits of OS entropy
-(`crypto.getRandomValues` / `os.urandom`). Data, cursors, sitemap tokens and
-trap links are unpredictable and never repeat; there is no seed a bot could
-learn or replay. Emails only use reserved `.example` domains and IPs only come
-from RFC 5737 documentation ranges — no real person or host is ever represented.
+**Randomness & determinism:** content comes from a PRNG keyed by
+(`secret`, opaque `botId`, URL, cursor) — a 128-bit random secret per deployment
+means the seed cannot be learned or replayed from the outside, while a bot that
+refetches a URL sees the same data and page numbers/totals stay coherent. Cursors
+look like `2.k3J9xQ2aBc` (page number + keyed tag); sitemap/RSS chains and trap
+links are keyed too. The trap namespace itself is derived from the secret, so a
+bot cannot hardcode `/__cl/` anymore. Brands are combinatorial, emails use
+fictional or consumer domains (no email is ever sent) and IPs come from RFC 5737
+ranges.
 
 ## Performance
 
@@ -396,7 +415,7 @@ Jobs marked *local* were also run in the development sandbox for this release.
 
 | Area | How it is tested | Where |
 |---|---|---|
-| JS core (detector, decayed scoring, policy, store, labyrinth, randomness, honeytokens, rules sync) | 79 Node tests (`node --test`) | Node 18 / 20 / 22 / 24 (CI) |
+| JS core (detector, decayed scoring, policy, store, labyrinth, keyed PRNG determinism, coherence, honeytoken registry, secret-derived trap prefix, rules sync) | 85 Node tests (`node --test`) | Node 18 / 20 / 22 / 24 (CI) |
 | Node adapter: raw `http`, Connect/Express middleware, honeypot injector (`writeHead`, gzip, oversized, chunked), 429, blackhole, tarpit block mode, 40 concurrent bounded streams, metrics | real localhost HTTP servers | Node matrix |
 | **Express 5** and **Fastify 5** | real frameworks, real requests over localhost | Node matrix |
 | Fetch adapter | Node `Request`/`Response`/`ReadableStream` tests, then **real Bun 1.x and Deno 2.x servers** (`test-fixtures/*-server.ts`, HTTP requests against the running runtime) | Bun + Deno job |
@@ -414,7 +433,7 @@ Jobs marked *local* were also run in the development sandbox for this release.
 | Lint | JS/TS syntax, JSON, shell (`bash -n`), Python AST, rules sync | every Node job |
 
 Coverage of `src/` (Node 24, `--experimental-test-coverage`, generated rule
-files excluded): **95.7% lines, 83.4% branches, 89.2% functions**; CI fails
+files excluded): **95.6% lines, 84.4% branches, 89.6% functions**; CI fails
 below 90 / 75 / 85.
 
 **Not covered end-to-end (stated honestly):**
@@ -428,7 +447,7 @@ below 90 / 75 / 85.
   and the micro-benchmarks exist.
 
 ```bash
-npm test                  # 79 tests (Node 18+)
+npm test                  # 85 tests (Node 18+)
 npm run test:coverage     # coverage report for src/
 npm run lint              # syntax JS/TS/JSON/SH/PY + rules sync
 npm run check:integrations # nginx -t, luajit, TypeScript examples

@@ -11,7 +11,7 @@ adapter, git. No runtime dependencies.
 git clone https://github.com/cyber-labirinto/cyber-labirinto.git
 cd cyber-labirinto
 npm install                 # devDependencies only (express, fastify for tests)
-npm test                    # 79 tests (node:test; Express/Fastify skipped if not installed)
+npm test                    # 85 tests (node:test; Express/Fastify/Bun/Deno parts skip if missing)
 npm run lint                # JS/TS/JSON/SH/PY syntax + rules sync
 npm run test:coverage       # coverage of src/ (CI gate: 90/75/85)
 npm run check:integrations  # nginx -t, luajit, TypeScript examples (if installed)
@@ -48,12 +48,17 @@ of the README for the exact matrix and for what is *not* covered end-to-end.
 2. **Low CPU, bounded resources.** New code must be O(1) or bounded per request,
    must not add per-connection timers when a shared one works, and must respect
    backpressure.
-3. **Randomness for anything client-visible.** Never derive page data, cursors
-   or trap tokens from a predictable seed or counter. Use `randomId` /
-   `randomSeed` (JS) or `secrets` / `os.urandom` (Python). No seed inference.
-4. **Fake data only.** Emails use reserved `.example` domains; IPs use RFC 5737
-   ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`); no real people,
-   hosts or valid credentials.
+3. **Keyed PRNG for anything client-visible.** Page data, cursors, sitemap/RSS
+   tokens, trap links, brands and credentials derive from the deployment secret
+   via `token()` / `makeGen(secret|botId|path|cursor)`: unpredictable from
+   outside, stable on refetch and coherent across pagination. Never expose the
+   secret or botId in output, never use a public/counter seed. Fresh entropy
+   (`randomId`/`randomSeed`) is only for secrets, cookies and timing jitter.
+4. **Fake data only.** Emails use fictional/consumer domains from
+   `rules/fake_data.json` (no email is ever sent); IPs use RFC 5737 ranges
+   (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`); no real people or valid
+   credentials. Issued credentials must never carry a marker: register them with
+   `onSecret` / `registerSecret` instead.
 5. **Fail-open.** Errors in detection, injection or reporting must never break
    the real response path.
 6. **Rules stay in JSON** so the JS and Python cores share them. Add tests for

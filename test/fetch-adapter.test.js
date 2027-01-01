@@ -30,7 +30,7 @@ test('fetch adapter passes humans through and injects the honeypot into HTML', a
   const wrapped = await lab.wrap(real, decision);
   const body = await wrapped.text();
   assert.match(body, /REAL/);
-  assert.match(body, /\/__cl\/t\/[A-Za-z0-9]{12}/);
+  assert.match(body, /\/_[A-Za-z0-9]{5}\/t\/[A-Za-z0-9]{10}/);
   assert.equal(wrapped.headers.get('etag'), null);
   assert.equal(Number(wrapped.headers.get('content-length')), new TextEncoder().encode(body).length);
   lab.close();
@@ -58,7 +58,7 @@ test('fetch() convenience handler escalates curl to maze then 429', async () => 
   }
   assert.equal(results[0].status, 200);
   assert.match(results[0].body, /REAL API/);
-  assert.match(results[0].body, /\/__cl\/t\//, 'monitor traffic gets honeypot injection');
+  assert.match(results[0].body, /\/_[A-Za-z0-9]{5}\/t\//, 'monitor traffic gets honeypot injection');
   const fake = results.find((r) => r.status === 200 && !r.body.includes('REAL API'));
   assert.ok(fake, 'expected a maze response');
   assert.ok(fake.body.length > 50, 'maze response must have content');
@@ -120,7 +120,7 @@ test('tarpit pages are delayed and contain a fake brand and trap link', async ()
   assert.ok(elapsed >= 25, `expected delay, got ${elapsed}ms`);
   assert.equal(res.status, 200);
   const body = await res.text();
-  assert.match(body, /\/__cl\/t\//);
+  assert.match(body, /\/_[A-Za-z0-9]{5}\/t\//);
   assert.match(body, /costumers|customers|Customers/i);
   lab.close();
 });
@@ -144,7 +144,26 @@ test('blackhole block mode returns the endless check page in the fetch adapter',
   assert.equal(res.status, 200);
   const body = await res.text();
   assert.match(body, /Checking your browser/);
-  assert.match(body, /__cl\/poll/);
+  assert.match(body, /\/_[A-Za-z0-9]{5}\/poll/);
+  lab.close();
+});
+
+test('identityCookie in wrap adds Set-Cookie without touching the body of non-HTML responses', async () => {
+  const lab = createFetchLabirinto({ secret: 'fetch-test', identityCookie: true, ...FAST });
+  const decision = lab.inspect(humanRequest('https://app.example/api/real'));
+  assert.match(decision.issueSid, /^[A-Za-z0-9]{24}$/);
+  const json = new Response('{"real":true}', { headers: { 'content-type': 'application/json' } });
+  const out = await lab.wrap(json, decision);
+  assert.notEqual(out, json);
+  assert.match(out.headers.get('set-cookie'), /^cl_sid=[A-Za-z0-9]{24}; Path=\/; HttpOnly; SameSite=Lax/);
+  assert.equal(await out.text(), '{"real":true}');
+
+  // next request with the cookie keeps the same botId even from another IP
+  const sid = decision.issueSid;
+  const a = lab.inspect(new Request('https://app.example/api/real', { headers: { ...CURL, 'cf-connecting-ip': '198.51.100.1', cookie: 'cl_sid=' + sid } }));
+  const b = lab.inspect(new Request('https://app.example/api/real', { headers: { ...CURL, 'cf-connecting-ip': '203.0.113.9', cookie: 'cl_sid=' + sid } }));
+  assert.equal(a.botId, b.botId);
+  assert.equal(a.issueSid, null);
   lab.close();
 });
 

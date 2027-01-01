@@ -6,8 +6,41 @@ versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (anti-fingerprinting)
+- **Keyed deterministic content**: pages, cursors, sitemap/RSS tokens and trap
+  links now derive from a PRNG keyed by (deployment secret, opaque botId, URL,
+  cursor) instead of fresh per-request entropy. Still unpredictable from outside
+  (128-bit secret, no public seed, secret/botId never in output), but refetching
+  a URL returns the same page and pagination/totals stay coherent
+  (`Showing 26–50 of …`, cursor `2.<keyed tag>`), which removes the strongest
+  "generated content" tell.
+- **Secret-derived trap namespace**: `trapPrefix` now defaults to
+  `'/_' + token(secret,'trapPrefix')[:5] + '/'` (overridable); honeypot markup
+  varies text/style/rel per bot/page and no longer ships a fixed comment or
+  class signature. Legacy `clh_…` credentials are still detected.
+- **Realistic unmarked credentials + registry**: maze issues `sk_live_…`,
+  `AKIA…`, 40-char AWS secrets, `whsec_…`, DB/JWT/SMTP passwords, `ak_live_…` API
+  keys and `rt_…` refresh tokens with no marker; each is hashed into a bounded
+  registry (100k entries, 24 h TTL, JS + Python) and any reuse in
+  Authorization/X-Api-Key/Cookie/query/path triggers `credential.reuse` (150).
+- **Coherent state**: login attempts decrement to lockout, job progress advances,
+  "Checking your browser" polls move forward monotonically with a draining queue,
+  dates are relative to today, brands are combinatorial (prefix+suffix), email
+  domains are fictional/consumer instead of `.example`.
+- **Lower profile**: `serverHeader` now defaults to `null` (your stack's header
+  is left alone), page delay is uniformly jittered, stream pacing is jittered
+  (`pacingJitter`, 0.3 in adapters), the check page uses a fresh Ray ID per
+  request.
+- **Opt-in identity cookie** (`identityCookie: false`): a first-party
+  `cl_sid` cookie (`HttpOnly; SameSite=Lax`, 24 h) makes the identity survive IP
+  rotation for cookie-keeping clients; wired through Node/Express, Fastify,
+  proxy and Fetch adapters.
+- Python adapter updated for parity (deterministic keyed content, derived trap
+  prefix, realistic credentials + registry, coherent login/poll/job state,
+  jittered pacing) except `identityCookie`/`serverHeader` (Node/Fetch only).
+
 ### Added
-- Test suite grown from 66 JS + 15 Python to **79 JS + 26 Python** tests:
+- Test suite grown from 66 JS + 15 Python to **85 JS + 26 Python** tests:
   - `Reporter`: JSONL ordering, webhook batching, HMAC-SHA256 signature, retry,
     queue drop, unreachable endpoint.
   - CLI: `version`/`help`/argument errors, spawned `proxy` and `demo` processes.

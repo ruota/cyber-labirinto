@@ -1,15 +1,19 @@
-// Labyrinth router: turns any request from a tarpitted client into plausible
-// fake content with infinite links, or into an infinite slow stream.
-import { token, prng, randomSeed, randomId } from '../hash.js';
+// Labyrinth router. Every page is generated from a PRNG keyed by
+// (secret, botId, path, cursor): unpredictable without the secret, stable when
+// the same URL is refetched, coherent across pagination (cursor embeds the
+// page number). Trap links and cursors are deterministic per bot/page and the
+// trap namespace is derived from the deployment secret.
+import { token, cursorPage } from '../hash.js';
 import { makeGen } from './data.js';
 import { honeypotSnippet, trapPath } from './html.js';
-import { PAGES, isSitemapIndex } from './pages.js';
+import { PAGES } from './pages.js';
 import { STREAMS } from './streams.js';
 
 function classify(ctx) {
   const p = ctx.path.toLowerCase();
-  if (p.startsWith('/__cl/')) {
-    return { kind: p.startsWith('/__cl/poll') ? 'poll' : 'check' };
+  const trapBase = ctx.prefix.toLowerCase();
+  if (p.startsWith(trapBase)) {
+    return { kind: p.startsWith(trapBase + 'poll') ? 'poll' : 'check' };
   }
   if (p === '/robots.txt') return { kind: 'robots' };
   if (p.includes('sitemap')) return { kind: isSitemapIndex(ctx) ? 'sitemapIndex' : 'sitemapUrls' };
@@ -26,7 +30,7 @@ function classify(ctx) {
   if (p.includes('/forgot') || p.includes('/reset') || p.includes('/password')) {
     return { kind: ctx.method === 'POST' ? 'forgotSent' : 'forgot' };
   }
-  // Any other POST looks like a form action: queue a fake job and keep the bot polling.
+  // Any other write looks like a form action: queue a fake job and keep polling.
   if (ctx.method === 'POST' || ctx.method === 'PUT' || ctx.method === 'PATCH' || ctx.method === 'DELETE') return { kind: 'processing' };
   if (p.includes('/billing') || p.includes('/invoice') || p.includes('/subscription')) return { kind: 'billing' };
   if (p.includes('/settings') || p.includes('/account') || p.includes('/profile') || p.includes('/keys') || p.includes('/webhooks')) return { kind: 'settings' };
@@ -40,11 +44,17 @@ function classify(ctx) {
   return { kind: 'notFound' };
 }
 
+function isSitemapIndex(ctx) {
+  const c = ctx.path.charCodeAt(Math.max(0, ctx.path.length - 5));
+  return c % 2 === 0;
+}
+
 export class Labyrinth {
-  constructor(cfg) {
+  constructor(cfg, hooks = {}) {
     this.cfg = cfg;
     this.secret = cfg.secret;
-    this.prefix = cfg.trapPrefix || '/__cl/';
+    this.prefix = cfg.trapPrefix;
+    this.onSecret = typeof hooks.onSecret === 'function' ? hooks.onSecret : null;
   }
 
   brandFor(botId) {
@@ -52,15 +62,20 @@ export class Labyrinth {
     return makeGen(this.secret + '|brand|' + botId).brand();
   }
 
-  snippet(botId) {
-    return honeypotSnippet(this.secret, botId, this.prefix);
+  domainFor(botId) {
+    const b = this.brandFor(botId).toLowerCase().replace(/[^a-z0-9]/g, '');
+    return `${b}.io`;
   }
 
-  trapLink(botId, n = 1) {
-    return trapPath(this.secret, botId, this.prefix, n);
+  snippet(botId, pagePath = '') {
+    return honeypotSnippet(this.secret, botId, this.prefix, pagePath);
   }
 
-  respond({ botId, path = '/', query = '', method = 'GET' }) {
+  trapLink(botId, pagePath = '') {
+    return trapPath(this.secret, botId, this.prefix, pagePath);
+  }
+
+  respond({ botId, path = '/', query = '', method = 'GET', state = null }) {
     let url;
     try {
       url = new URL(path + (query ? '?' + query : ''), 'http://labirinto.invalid');
@@ -69,15 +84,20 @@ export class Labyrinth {
     }
     const p = url.pathname;
     const q = url.searchParams;
-    // Every request gets fresh CSPRNG entropy: page data, cursors and trap
-    // links are unpredictable and never repeat. Nothing is stored.
-    const seed = randomSeed();
-    const gen = makeGen(seed);
+    const rawCursor = q.get('cursor') || q.get('page') || q.get('c') || '';
+    const n = cursorPage(rawCursor);
+    const cursorKey = rawCursor || 'root';
+    const seed = `${this.secret}|${botId}|${p}|${cursorKey}`;
+    const gen = makeGen(seed, { onSecret: this.onSecret });
+    const brand = this.brandFor(botId);
+    const domain = this.domainFor(botId);
     const secret = this.secret;
     const prefix = this.prefix;
+    const metaCache = {};
     const ctx = {
       botId,
-      brand: this.brandFor(botId),
+      brand,
+      domain,
       secret,
       prefix,
       path: p,
@@ -85,14 +105,22 @@ export class Labyrinth {
       method: String(method || 'GET').toUpperCase(),
       q,
       gen,
-      tok: () => randomId(12),
-      nextCursor: () => randomId(12),
-      trap: () => trapPath(secret, botId, prefix),
+      n,
+      state: state && typeof state === 'object' ? state : {},
+      tok: (...parts) => token(secret, botId, ...parts),
+      cursorFor: (page, kind = '') => `${page}.${token(secret, botId, 'cursor', kind, page)}`,
+      nextCursor: (kind = '') => `${n + 1}.${token(secret, botId, 'cursor', kind, n + 1)}`,
+      trap: () => trapPath(secret, botId, prefix, p),
+      meta: (name) => {
+        if (!metaCache[name]) metaCache[name] = makeGen(`${secret}|${botId}|meta|${name}`);
+        return metaCache[name];
+      },
+      onSecret: this.onSecret,
     };
     const route = classify(ctx);
     const renderer = PAGES[route.kind] || PAGES.notFound;
     const out = renderer(ctx, route);
-    const delayMs = this.delay(seed);
+    const delayMs = this.delay();
 
     if (out.stream) {
       const factory = STREAMS[out.stream] || STREAMS.usersCsv;
@@ -122,10 +150,11 @@ export class Labyrinth {
     };
   }
 
-  delay(seed) {
+  // Real servers do not answer in constant time: uniform jitter, not seeded.
+  delay() {
     const { min, max } = this.cfg.tarpit.pageDelay || { min: 0, max: 0 };
     if (!max || max <= 0) return 0;
-    const r = prng(seed + '|delay');
-    return Math.min(max, Math.max(min, Math.floor(min + r() * (max - min))));
+    const lo = Math.max(0, Math.min(min, max));
+    return Math.floor(lo + Math.random() * (max - lo + 1));
   }
 }

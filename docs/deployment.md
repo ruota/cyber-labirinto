@@ -23,11 +23,16 @@ legitimate API traffic with `allow`/`ignorePaths`, then switch to `enforce`.
 
 ## 3. Secrets and proxies
 
-- Set `secret` from an environment variable (same value on all instances).
+- Set `secret` from an environment variable (same value on all instances). It
+  keys page content, cursors, trap links, the trap namespace and the honeytoken
+  registry: changing it changes all of them (and invalidates issued credentials).
+- `identityCookie: true` is opt-in: a first-party `cl_sid` cookie makes the
+  identity survive IP rotation for cookie-keeping clients. It is `HttpOnly;
+  SameSite=Lax`, 24 h, and only set on pass/monitor responses.
 - Behind one reverse proxy/CDN that appends the client IP: `trustProxy: 1`
   (takes the last `X-Forwarded-For` entry). With two proxies: `2`, etc. The
   Fetch adapter reads `CF-Connecting-IP`, `X-Real-IP`, first `X-Forwarded-For`.
-- Keep `Server` header disguise optional (`serverHeader`, default `nginx/1.24.0`).
+- `serverHeader` is `null` by default (your stack's own `Server` header is left alone); set it only if you want to override it. The trap namespace is derived from the secret (`trapPrefix: null`); override only if you need a fixed path.
 
 ## 4. Docker
 

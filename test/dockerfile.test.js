@@ -85,7 +85,7 @@ test('Dockerfile copies are sufficient: proxy runs from an image-like directory'
   const human = await request(port, '/', HUMAN_HEADERS);
   assert.equal(human.status, 200);
   assert.match(human.body, /REAL FROM IMAGE TEST/);
-  assert.match(human.body, /\/__cl\/t\//);
+  assert.match(human.body, /\/_[A-Za-z0-9]{5}\/t\//);
 
   const statuses = [];
   for (let i = 0; i < 8; i++) {

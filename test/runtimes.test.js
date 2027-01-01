@@ -85,7 +85,7 @@ async function runSmoke(t, bin, args, file) {
   const human = await request(rt.port, '/pricing', HUMAN_HEADERS);
   assert.equal(human.status, 200);
   assert.match(human.body, /REAL RUNTIME/);
-  assert.match(human.body, /\/__cl\/t\/[A-Za-z0-9]{12}/);
+  assert.match(human.body, /\/_[A-Za-z0-9]{5}\/t\/[A-Za-z0-9]{10}/);
   assert.equal(Number(human.headers['content-length']), Buffer.byteLength(human.body));
 
   const statuses = [];
@@ -108,7 +108,7 @@ async function runSmoke(t, bin, args, file) {
   assert.match(bot2b.headers['content-type'], /text\/csv/);
   assert.ok(bot2b.body.length > 50 && bot2b.body.length <= 600, `stream length ${bot2b.body.length}`);
   assert.match(bot2b.body, /^id,email,name/);
-  assert.match(bot2b.body, /clh_/);
+  assert.match(bot2b.body, /ak_(live|test)_[A-Za-z0-9]{28}/);
 
   await rt.stop();
 }

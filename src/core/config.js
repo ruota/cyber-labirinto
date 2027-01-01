@@ -1,5 +1,5 @@
 import rules from './rules.generated.js';
-import { randomSecret } from './hash.js';
+import { randomSecret, token } from './hash.js';
 
 export const VERSION = '0.1.0';
 
@@ -23,7 +23,8 @@ export const DEFAULTS = {
   sweepIntervalMs: 30000,
   injectHoneypots: true,
   injectMaxBytes: 131072,
-  trapPrefix: '/__cl/',
+  // null = derived per deployment from the secret (e.g. "/_k3J9x/")
+  trapPrefix: null,
   // 'deny' = 429 + Retry-After, 'blackhole' = endless fake "security check" page, 'tarpit' = maze
   blockMode: 'deny',
   tarpit: {
@@ -35,11 +36,17 @@ export const DEFAULTS = {
     maxDurationMs: 600000,
     maxBytesPerStream: 2000000,
     pageDelay: { min: 120, max: 650 },
+    // +/- fraction of randomness applied to stream chunk pacing
+    pacingJitter: 0.3,
   },
   webhook: null,
   logFile: null,
   onEvent: null,
-  serverHeader: 'nginx/1.24.0',
+  // null = leave the framework's own Server header alone
+  serverHeader: null,
+  // Opt-in: issue a first-party cookie so identity survives IP rotation
+  identityCookie: false,
+  identityCookieName: 'cl_sid',
   thresholds: null,
   labyrinth: { brand: null },
   metricsToken: null,
@@ -64,6 +71,7 @@ export function resolveConfig(user = {}) {
   cfg.tarpit.pageDelay = { ...DEFAULTS.tarpit.pageDelay, ...((user.tarpit && user.tarpit.pageDelay) || {}) };
   cfg.labyrinth = { ...DEFAULTS.labyrinth, ...(user.labyrinth || {}) };
   cfg.secret = user.secret || randomSecret();
+  if (!cfg.trapPrefix) cfg.trapPrefix = '/_' + token(cfg.secret, 'trapPrefix').slice(0, 5) + '/';
   cfg.rules = rules;
 
   assertPositiveNumber('thresholds.halfLifeMs', cfg.thresholds.halfLifeMs);
