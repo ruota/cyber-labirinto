@@ -68,11 +68,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/cyber-labirinto/cyber-labirinto.git"
+    "url": "https://github.com/ruota/cyber-labirinto.git"
   },
-  "homepage": "https://github.com/cyber-labirinto/cyber-labirinto#readme",
+  "homepage": "https://github.com/ruota/cyber-labirinto#readme",
   "bugs": {
-    "url": "https://github.com/cyber-labirinto/cyber-labirinto/issues"
+    "url": "https://github.com/ruota/cyber-labirinto/issues"
   },
   "devDependencies": {
     "express": "^5.3.0",

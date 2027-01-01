@@ -8,7 +8,7 @@ Requirements: Node.js 18+ (CI tests 18/20/22/24), Python 3.9+ for the Python
 adapter, git. No runtime dependencies.
 
 ```bash
-git clone https://github.com/cyber-labirinto/cyber-labirinto.git
+git clone https://github.com/ruota/cyber-labirinto.git
 cd cyber-labirinto
 npm install                 # devDependencies only (express, fastify for tests)
 npm test                    # 92 tests (node:test; Express/Fastify/Bun/Deno parts skip if missing)

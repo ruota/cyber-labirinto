@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="0.6" stop-color="#121a30"/>
+      <stop offset="1" stop-color="#1b1035"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <g opacity="0.08" stroke="#22d3ee" stroke-width="2" fill="none">
+    <path d="M40 560 h260 v-120 h180 v80 h120 v-200 h140"/>
+    <path d="M900 70 v180 h-160 v90 h-120"/>
+  </g>
+  <g transform="translate(72,84)" fill="none" stroke="url(#line)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M0 0 h200 v200 h-160 v-150 h120 v100 h-80 v-55 h40"/>
+    <circle cx="0" cy="0" r="10" fill="#22d3ee" stroke="none"/>
+    <circle cx="200" cy="200" r="14" fill="#a855f7" stroke="none"/>
+  </g>
+  <text x="330" y="140" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="74" font-weight="800" fill="#f8fafc">Cyber Labirinto</text>
+  <text x="334" y="196" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, 'DejaVu Sans', sans-serif" font-size="30" fill="#94a3b8">Don't block the bots. Waste their time.</text>
+  <text x="334" y="240" font-family="-apple-system, 'Segoe UI', Roboto, Helvetica, 'DejaVu Sans', sans-serif" font-size="22" fill="#64748b">Infinite fake-SaaS maze &amp; low-CPU tarpit for malicious bots.</text>
+
+  <g font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="22" fill="#cbd5e1">
+    <text x="72" y="360" fill="#22d3ee">$</text>
+    <text x="100" y="360">curl http://app/api/data   →   200 fake customers, no end</text>
+    <text x="72" y="396" fill="#22d3ee">$</text>
+    <text x="100" y="396">curl ... × 8               →   200 200 200 429 429 429 429 429</text>
+  </g>
+  <g font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="19" fill="#94a3b8">
+    <text x="72" y="448">zero dependencies · 122 tests · Node · Express · Fastify · Workers · Deno · Bun</text>
+    <text x="72" y="478">Next.js · Python ASGI/WSGI · Nginx/OpenResty · reverse proxy · MIT</text>
+  </g>
+  <rect x="72" y="520" width="1056" height="58" rx="12" fill="#0f172a" stroke="#1e293b"/>
+  <text x="100" y="556" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="24" fill="#e2e8f0">github.com/ruota/cyber-labirinto</text>
+  <text x="1100" y="556" text-anchor="end" font-family="-apple-system, 'Segoe UI', Roboto, 'DejaVu Sans', sans-serif" font-size="22" fill="#22d3ee">monitor → tarpit → block</text>
+</svg>

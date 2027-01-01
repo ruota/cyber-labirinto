@@ -19,8 +19,8 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/cyber-labirinto/cyber-labirinto"
-Repository = "https://github.com/cyber-labirinto/cyber-labirinto"
+Homepage = "https://github.com/ruota/cyber-labirinto"
+Repository = "https://github.com/ruota/cyber-labirinto"
 
 [tool.setuptools]
 packages = ["cyberlabirinto"]

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/cyber-labirinto/cyber-labirinto/actions/workflows/ci.yml"><img src="https://github.com/cyber-labirinto/cyber-labirinto/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/ruota/cyber-labirinto/actions/workflows/ci.yml"><img src="https://github.com/ruota/cyber-labirinto/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-success.svg" alt="zero dipendenze">
   <img src="https://img.shields.io/badge/tests-122%20passing-brightgreen.svg" alt="test">

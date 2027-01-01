@@ -22,7 +22,7 @@
     <text x="22" y="384" fill="#22d3ee">$</text>
     <text x="42" y="384" fill="#e2e8f0">curl -s http://127.0.0.1:8099/api/data | head -c 120</text>
     <text x="42" y="410" fill="#94a3b8">{"object":"list","url":"/api/v1/users","data":[{"id":"usr_…</text>
-    <text x="42" y="432" fill="#94a3b8">,"email":"kevin.rossi39@umbrella-corp.example","plan":"Growth",…</text>
-    <text x="42" y="454" fill="#94a3b8">,"api_key":"clh_live_…","has_more":true,"next_cursor":"…"}]}</text>
+    <text x="42" y="432" fill="#94a3b8">,"email":"kevin.rossi39@umbrella-corp.com","plan":"Growth",…</text>
+    <text x="42" y="454" fill="#94a3b8">,"api_key":"ak_live_…","has_more":true,"next_cursor":"2.k3J9x…"}]}</text>
   </g>
 </svg>

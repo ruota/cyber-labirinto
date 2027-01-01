@@ -6,6 +6,16 @@ versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (launch prep)
+- Repository URLs point to `ruota/cyber-labirinto` (package.json, pyproject,
+  README badges, CONTRIBUTING).
+- Raster social assets generated from the SVG sources:
+  `assets/social-card.png` (1200×630), `assets/logo.png`, `assets/demo.png`,
+  `assets/demo.gif` (animated terminal), reproducible with
+  `scripts/make-social-assets.py` (rsvg-convert + Pillow, dev-only).
+- `docs/launch.md`: push command, GitHub metadata/topics, release notes,
+  npm/PyPI publish steps, post drafts.
+
 ### Changed (anti-fingerprinting)
 - **Keyed deterministic content**: pages, cursors, sitemap/RSS tokens and trap
   links now derive from a PRNG keyed by (deployment secret, opaque botId, URL,
