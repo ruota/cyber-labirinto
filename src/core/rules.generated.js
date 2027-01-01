@@ -63,12 +63,17 @@ export default {
       "weight": 45
     },
     {
+      "id": "ua.ai_crawler",
+      "re": "(?i)(?:gptbot|chatgpt-user|oai-searchbot|claudebot|claude-web|anthropic-ai|ccbot|bytespider|perplexitybot|amazonbot|meta-externalagent|applebot-extended|cohere-ai|diffbot|imagesiftbot|youbot|timpibot|duckassistbot|googleother|omgilibot|omgili)",
+      "weight": 25
+    },
+    {
       "id": "ua.generic_bot",
       "re": "(?i)(?:bot|crawler|spider|scraper|slurp|archiver|fetcher|monitor)\\b",
       "weight": 10
     }
   ],
-  "goodBots": "(?i)(?:googlebot|google-inspectiontool|storebot-google|bingbot|bingpreview|duckduckbot|slurp|yandexbot|baiduspider|applebot|sogou|exabot|facebot|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|telegrambot|whatsapp|uptimerobot|pingdom|statuscake|betteruptime|site24x7|datadog|newrelic)",
+  "goodBots": "(?i)(?:googlebot|google-inspectiontool|storebot-google|bingbot|bingpreview|duckduckbot|slurp|yandexbot|baiduspider|applebot(?!-extended)|sogou|exabot|facebot|facebookexternalhit|twitterbot|linkedinbot|slackbot|discordbot|telegrambot|whatsapp|uptimerobot|pingdom|statuscake|betteruptime|site24x7|datadog|newrelic)",
   "pathPatterns": [
     {
       "id": "path.env",

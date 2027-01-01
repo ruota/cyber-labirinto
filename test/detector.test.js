@@ -156,6 +156,26 @@ test('declared good bots are allowed when they behave, unless verifyBot rejects 
   assert.notEqual(fake.action, 'pass');
 });
 
+test('AI crawlers are a distinct signal and never treated as good bots', () => {
+  const { engine } = make();
+  const gpt = { ...HUMAN_HEADERS, 'user-agent': 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)' };
+  const d = engine.inspect({ ip: '203.0.113.90', path: '/blog', method: 'GET', headers: gpt });
+  const ai = d.reasons.find((r) => r.id === 'ua.ai_crawler');
+  assert.ok(ai, 'expected ua.ai_crawler reason');
+  assert.equal(ai.weight, 25);
+  assert.notEqual(d.action, 'pass');
+
+  const ext = engine.inspect({
+    ip: '203.0.113.91', path: '/blog', method: 'GET',
+    headers: { ...HUMAN_HEADERS, 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Applebot-Extended' },
+  });
+  assert.ok(ext.reasons.some((r) => r.id === 'ua.ai_crawler'), 'Applebot-Extended is an AI crawler');
+
+  const bing = engine.inspect({ ip: '203.0.113.92', path: '/blog', method: 'GET', headers: { ...HUMAN_HEADERS, 'user-agent': 'Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)' } });
+  assert.equal(bing.goodBot, true, 'Bingbot stays a verified good bot');
+  assert.equal(bing.action, 'pass');
+});
+
 test('trap namespace and honeytoken credentials are decisive signals', () => {
   const { engine, human } = make();
   const trap = engine.inspect(human({ path: '/__cl/t/abcDEF123456' }));

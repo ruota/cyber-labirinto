@@ -6,7 +6,7 @@
   <a href="https://github.com/cyber-labirinto/cyber-labirinto/actions/workflows/ci.yml"><img src="https://github.com/cyber-labirinto/cyber-labirinto/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-success.svg" alt="zero dipendenze">
-  <img src="https://img.shields.io/badge/tests-79%20passing-brightgreen.svg" alt="test">
+  <img src="https://img.shields.io/badge/tests-81%20passing-brightgreen.svg" alt="test">
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PR-welcome-purple.svg" alt="PR welcome"></a>
 </p>
 
@@ -201,6 +201,8 @@ for i in $(seq 1 8); do curl -s -o /dev/null -w "%{http_code} " http://127.0.0.1
 [block]   score=92 GET /api/data ua.curl,session.noCookies
 ```
 
+<p align="center"><img src="assets/demo.svg" alt="Demo: curl scala da monitor a tarpit a 429" width="820"></p>
+
 La richiesta #2 ha risposto `200 OK` con una lista JSON di 25 finti clienti e un
 `next_cursor`. La #3 un'altra pagina finta. La #4 `429` con `Retry-After`. Un
 browser umano non vede nulla di tutto ciò.
@@ -234,6 +236,7 @@ La durata del blocco raddoppia a ogni recidiva fino a `blockMaxMs` (24 h).
 | Namespace trappola `/__cl/…` o link honeypot invisibile | 80 |
 | Probe `path.*`: `.env`, `.git`, `wp-login`, `phpmyadmin`, backup, traversal, SQLi/XSS/JNDI, shell, actuator | 30–50 |
 | UA di automazione: curl, wget, python-requests, Go-http-client, Java, node-fetch, Scrapy, HeadlessChrome, Playwright, scanner | 18–45 |
+| Crawler AI: GPTBot, ClaudeBot, CCBot, Bytespider, PerplexityBot, Amazonbot, Applebot-Extended, Meta-ExternalAgent, … | 25 |
 | UA browser senza `Accept-Language` / `Sec-Fetch-*` / `Accept-Encoding` o con `Accept: */*` | 6–10 ciascuno |
 | UA mancante | 12 |
 | Nessun cookie su navigazione | 5 |
@@ -354,11 +357,11 @@ Idee e PR sono benvenuti — vedi [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Sviluppo
 
 ```bash
-npm test          # 65 test: detector, labyrinth, tarpit, adapter, proxy, Express/Fastify
+npm test          # 66 test: detector, labyrinth, tarpit, adapter, proxy, Express/Fastify
 npm run lint      # controllo sintassi + JSON + sincronia regole (zero dipendenze)
 npm run bench     # micro-benchmark
 npm run demo      # finto SaaS demo su :8099
-PYTHONPATH=python pytest python/tests -q   # 14 test Python
+PYTHONPATH=python pytest python/tests -q   # 15 test Python
 node scripts/build-rules.mjs               # rigenera copie JS/Python delle regole
 ```
 

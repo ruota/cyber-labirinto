@@ -91,6 +91,20 @@ def test_trap_and_honeytoken_credentials():
     assert cred["action"] == "block"
 
 
+def test_ai_crawler_signal_matches_js_rules():
+    lab, _ = make()
+    headers = dict(HUMAN_HEADERS)
+    headers["user-agent"] = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)"
+    d = lab.inspect(ip="203.0.113.90", path="/blog", method="GET", headers=headers)
+    ai = [r for r in d["reasons"] if r["id"] == "ua.ai_crawler"]
+    assert ai and ai[0]["weight"] == 25
+    assert d["action"] != "pass"
+    bing = dict(HUMAN_HEADERS)
+    bing["user-agent"] = "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)"
+    d2 = lab.inspect(ip="203.0.113.91", path="/blog", method="GET", headers=bing)
+    assert d2.get("goodBot") is True and d2["action"] == "pass"
+
+
 def test_allowlist_and_monitor_mode():
     lab, _ = make({"allow": lambda info: info["path"] == "/health"})
     d = lab.inspect(ip="198.51.100.7", path="/health", method="GET", headers=CURL)

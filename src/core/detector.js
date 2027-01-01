@@ -96,7 +96,7 @@ export class Detector {
           // Claims to be Googlebot but probes /.env: not a good bot.
           add('ua.fakeGoodBot', w.fakeGoodBot);
         } else {
-          return { delta: 0, reasons: [], goodBot: true };
+          return { delta: 0, reasons: [], hard: false, goodBot: true };
         }
       } else {
         add('ua.fakeGoodBot', w.fakeGoodBot);

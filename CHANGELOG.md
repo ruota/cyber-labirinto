@@ -52,8 +52,8 @@ Initial release.
   - Dockerfile, examples for Express, Fastify, Cloudflare Workers, Next.js,
     Deno, Bun, FastAPI, Flask and Django notes.
 - **CLI**: `cyber-labirinto demo | proxy | bench | version`.
-- **Tests**: 65 Node tests (detector, labyrinth, store, tarpit pool, Node/Fetch/
-  proxy adapters, real Express 5 + Fastify 5 integration), 14 pytest tests
+- **Tests**: 66 Node tests (detector, labyrinth, store, tarpit pool, Node/Fetch/
+  proxy adapters, real Express 5 + Fastify 5 integration), 15 pytest tests
   (detector, randomness, ASGI, WSGI, rules sync).
 - **Docs**: README (EN/IT), architecture, threat model, deployment,
   comparison, security policy, contributing, code of conduct.

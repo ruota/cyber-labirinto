@@ -77,7 +77,7 @@ class Detector:
                 if path_max >= GOOD_BOT_STRONG_PATH:
                     add("ua.fakeGoodBot", w["fakeGoodBot"])
                 else:
-                    return {"delta": 0, "reasons": [], "good_bot": True}
+                    return {"delta": 0, "reasons": [], "hard": False, "good_bot": True}
             else:
                 add("ua.fakeGoodBot", w["fakeGoodBot"])
 

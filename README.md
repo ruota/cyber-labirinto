@@ -8,7 +8,7 @@
   <a href="package.json"><img src="https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg" alt="Node >= 18"></a>
   <a href="python/pyproject.toml"><img src="https://img.shields.io/badge/python-%3E%3D3.9-blue.svg" alt="Python >= 3.9"></a>
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-success.svg" alt="zero dependencies">
-  <img src="https://img.shields.io/badge/tests-79%20passing-brightgreen.svg" alt="tests">
+  <img src="https://img.shields.io/badge/tests-81%20passing-brightgreen.svg" alt="tests">
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-purple.svg" alt="PRs welcome"></a>
 </p>
 
@@ -201,6 +201,8 @@ for i in $(seq 1 8); do curl -s -o /dev/null -w "%{http_code} " http://127.0.0.1
 [block]   score=92 GET /api/data ua.curl,session.noCookies
 ```
 
+<p align="center"><img src="assets/demo.svg" alt="Demo terminal: curl escalates from monitor to tarpit to 429" width="820"></p>
+
 Request #2 returned `200 OK` with a JSON list of 25 fake customers and a
 `next_cursor`. Request #3 returned another fake page. Request #4 got `429` with
 `Retry-After`. A real browser never sees any of it.
@@ -258,6 +260,7 @@ Block duration doubles per offense up to `blockMaxMs` (24 h default).
 | Trap namespace `/__cl/…` or invisible honeypot link | 80 |
 | `path.*` probes: `.env`, `.git`, `wp-login`, `phpmyadmin`, backups, traversal, SQLi/XSS/JNDI, shell, actuator | 30–50 |
 | Automation UA: curl, wget, python-requests, Go-http-client, Java, node-fetch, Scrapy, HeadlessChrome, Playwright, scanners | 18–45 |
+| AI crawlers: GPTBot, ClaudeBot, CCBot, Bytespider, PerplexityBot, Amazonbot, Applebot-Extended, Meta-ExternalAgent, … | 25 |
 | Browser UA missing `Accept-Language` / `Sec-Fetch-*` / `Accept-Encoding` / sending `Accept: */*` | 6–10 each |
 | Missing UA | 12 |
 | No cookies on navigation | 5 |
@@ -389,11 +392,11 @@ Ideas and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Development
 
 ```bash
-npm test          # 65 tests: detector, labyrinth, tarpit, adapters, proxy, Express/Fastify
+npm test          # 66 tests: detector, labyrinth, tarpit, adapters, proxy, Express/Fastify
 npm run lint      # zero-dependency syntax + JSON + rules sync check
 npm run bench     # micro-benchmarks
 npm run demo      # fake SaaS demo on :8099
-PYTHONPATH=python pytest python/tests -q   # 14 Python tests
+PYTHONPATH=python pytest python/tests -q   # 15 Python tests
 node scripts/build-rules.mjs               # regenerate JS/Python copies of rules
 ```
 
